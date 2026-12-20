@@ -2,6 +2,22 @@
 
 Topics are named after the pipeline stage that produces them, so the flow reads in order: `routing.raw` → `routing.normalized` → `routing.anomalies`. Topics are created explicitly (auto-creation is disabled) with the partition count and retention below.
 
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 400}}}%%
+flowchart LR
+    ING["ingestor"] --> T1[["routing.raw"]]
+    T1 --> NOR["normalizer"]
+    NOR --> T2[["routing.normalized"]]
+    T2 --> DET["detector"]
+    DET --> T3[["routing.anomalies"]]
+    T3 --> COR["correlator"]
+    NOR -.->|invalid records| T4[["routing.dlq"]]
+
+    classDef kafka fill:#fff4e5,stroke:#e8590c,stroke-width:2px,color:#000
+    class T1,T2,T3,T4 kafka
+    linkStyle default stroke:#1c7ed6,stroke-width:2px
+```
+
 | Topic | Producer | Consumers | Key | Value | Retention | Status |
 |---|---|---|---|---|---|---|
 | `routing.raw` | ingestor | normalizer | collector + peer (e.g. `rrc13\|195.208.208.147`) | Original RIS Live JSON message, unchanged | 24 h | Step 1 |

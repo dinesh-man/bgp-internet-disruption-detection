@@ -13,7 +13,7 @@ flowchart LR
         ASN[AS names source]
         RPKI[RPKI repositories]
     end
-    subgraph Platform
+    subgraph Platform["Platform · Go · Kafka · PostgreSQL · MongoDB"]
         P[Detection pipeline]
     end
     USERS[Researchers · journalists ·<br/>digital-rights investigators ·<br/>network operators]
@@ -28,23 +28,73 @@ flowchart LR
 ## 2. Pipeline
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 400}}}%%
 flowchart LR
-    RIS[RIS Live] --> ING[ingestor]
-    MRT[MRT update files] --> ING
-    ING -->|routing.raw| NOR[normalizer]
-    NOR -->|routing.normalized| DET[detector]
-    NOR -->|routing.dlq| DLQ[(dead letters)]
-    DET -->|routing.anomalies| COR[correlator]
-    REF[refdata · daily] --> PGREF[(Postgres: refdata)]
-    PGREF -.read.-> NOR
-    SNAP[MRT snapshot] -.startup.-> DET
-    ROUT[Routinator] -.validated ROAs.-> DET
-    COR --> PGINC[(Postgres: incidents)]
-    COR --> MONGO[(MongoDB: evidence)]
-    PGINC -.read.-> API[api]
-    MONGO -.read.-> API
-    API -->|incidents.events| NOT[notifier]
+    RIS["RIS Live<br/>live stream"] --> ING["ingestor"]
+    UPD["RIS MRT updates<br/>historical replay"] --> ING
+
+    subgraph KAFKA["Apache Kafka"]
+        T1[["routing.raw"]]
+        T2[["routing.normalized"]]
+        T3[["routing.anomalies"]]
+    end
+
+    ING --> T1
+    T1 --> NOR["normalizer"]
+    NOR --> T2
+    T2 --> DET["detector"]
+    DET --> T3
+    T3 --> COR["correlator"]
+
+    SNAP["RIS MRT snapshot<br/>bview"] -.-> DET
+    RPKI["Routinator<br/>RPKI validation"] -.-> DET
+
+    subgraph PG["PostgreSQL"]
+        PGR["refdata schema<br/>countries · network names"]
+        PGI["incidents schema<br/>incidents · timelines"]
+    end
+
+    subgraph MG["MongoDB"]
+        MGE["evidence"]
+    end
+
+    RIR["RIR files<br/>AS names"] --> REF["refdata<br/>daily job"]
+    REF --> PGR
+    NOR -.->|lookup| PGR
+    COR --> PGI
+    COR --> MGE
+    COR ~~~ PGR
+
+    style KAFKA fill:#fff4e5,stroke:#e8590c,stroke-width:2px,color:#000
+    style PG fill:#e7f5ff,stroke:#1971c2,stroke-width:2px,color:#000
+    style MG fill:#ebfbee,stroke:#2f9e44,stroke-width:2px,color:#000
+    classDef inner fill:#ffffff,stroke:#495057,color:#000
+    class T1,T2,T3,PGR,PGI,MGE inner
+    linkStyle default stroke:#1c7ed6,stroke-width:2px
+    linkStyle 15 stroke:none
 ```
+
+Solid arrows show the main data flow through Kafka; dotted arrows show lookups and startup data that deliberately bypass Kafka.
+
+### Event flow through Kafka
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 400}}}%%
+flowchart LR
+    ING["ingestor"] --> T1[["routing.raw"]]
+    T1 --> NOR["normalizer"]
+    NOR --> T2[["routing.normalized"]]
+    T2 --> DET["detector"]
+    DET --> T3[["routing.anomalies"]]
+    T3 --> COR["correlator"]
+    NOR -.->|invalid records| T4[["routing.dlq"]]
+
+    classDef kafka fill:#fff4e5,stroke:#e8590c,stroke-width:2px,color:#000
+    class T1,T2,T3,T4 kafka
+    linkStyle default stroke:#1c7ed6,stroke-width:2px
+```
+
+**Planned (Step 7):** `api` reads incidents (PostgreSQL) and evidence (MongoDB) read-only and publishes incident changes to the `incidents.events` topic through a transactional outbox; `notifier` consumes that topic and delivers webhooks.
 
 ## 3. Components
 

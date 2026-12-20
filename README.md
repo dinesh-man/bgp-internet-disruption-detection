@@ -57,19 +57,53 @@ The focus here is routing-level reconstruction, evidence provenance and reproduc
 ## How it works
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 400}}}%%
 flowchart LR
-    RIS[RIS Live<br/>WebSocket] --> ING[ingestor]
-    MRT[RIPE MRT archives<br/>replay] --> ING
-    ING -->|routing.raw| NOR[normalizer]
-    NOR -->|routing.normalized| DET[detector]
-    DET -->|routing.anomalies| COR[correlator]
-    REF[refdata<br/>daily job] --> PGR[(PostgreSQL<br/>reference data)]
-    PGR -.-> NOR
-    SNAP[MRT snapshot] -.-> DET
-    RPKI[Routinator<br/>RPKI] -.-> DET
-    COR --> PGI[(PostgreSQL<br/>incidents)]
-    COR --> MDB[(MongoDB<br/>evidence)]
+    RIS["RIS Live<br/>live stream"] --> ING["ingestor"]
+    UPD["RIS MRT updates<br/>historical replay"] --> ING
+
+    subgraph KAFKA["Apache Kafka"]
+        T1[["routing.raw"]]
+        T2[["routing.normalized"]]
+        T3[["routing.anomalies"]]
+    end
+
+    ING --> T1
+    T1 --> NOR["normalizer"]
+    NOR --> T2
+    T2 --> DET["detector"]
+    DET --> T3
+    T3 --> COR["correlator"]
+
+    SNAP["RIS MRT snapshot<br/>bview"] -.-> DET
+    RPKI["Routinator<br/>RPKI validation"] -.-> DET
+
+    subgraph PG["PostgreSQL"]
+        PGR["refdata schema<br/>countries · network names"]
+        PGI["incidents schema<br/>incidents · timelines"]
+    end
+
+    subgraph MG["MongoDB"]
+        MGE["evidence"]
+    end
+
+    RIR["RIR files<br/>AS names"] --> REF["refdata<br/>daily job"]
+    REF --> PGR
+    NOR -.->|lookup| PGR
+    COR --> PGI
+    COR --> MGE
+    COR ~~~ PGR
+
+    style KAFKA fill:#fff4e5,stroke:#e8590c,stroke-width:2px,color:#000
+    style PG fill:#e7f5ff,stroke:#1971c2,stroke-width:2px,color:#000
+    style MG fill:#ebfbee,stroke:#2f9e44,stroke-width:2px,color:#000
+    classDef inner fill:#ffffff,stroke:#495057,color:#000
+    class T1,T2,T3,PGR,PGI,MGE inner
+    linkStyle default stroke:#1c7ed6,stroke-width:2px
+    linkStyle 15 stroke:none
 ```
+
+Solid arrows show the main data flow through Kafka; dotted arrows show lookups and startup data that deliberately bypass Kafka.
 
 | Component | Program | Package | Role |
 |---|---|---|---|
