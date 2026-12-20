@@ -1,12 +1,29 @@
 name: bgp-disruption
 
+# Shared build and hardening settings for every Go service (see ADR-0004 and SECURITY.md).
+x-go-build: &go-build
+  context: ..
+  dockerfile: deploy/Dockerfile
+  target: runtime
+
+x-go-service: &go-service
+  restart: unless-stopped
+  user: "65532:65532"          # non-root (distroless "nonroot")
+  read_only: true              # immutable root filesystem
+  cap_drop: [ALL]              # no Linux capabilities
+  security_opt: ["no-new-privileges:true"]
+  deploy:
+    resources:
+      limits:
+        cpus: "1.0"
+        memory: 384M
+
 services:
-  # Containerised development environment: Go toolchain, golangci-lint, buf.
+  # Containerised development environment: Go toolchain, golangci-lint, buf, govulncheck.
   # Usage from the host: `make dev-up`, then `make dev-shell` or `make dev-<target>`.
   dev:
     build:
-      context: ..
-      dockerfile: deploy/Dockerfile
+      <<: *go-build
       target: dev
     working_dir: /workspace
     command: ["sleep", "infinity"]
@@ -37,9 +54,11 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_LOG_DIRS: /var/lib/kafka/data
-      # Topics are created explicitly with their partition count and retention (see docs/kafka-topics.md).
+      # Topics are created explicitly by kafka-init with partitions and size caps.
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
       KAFKA_LOG_RETENTION_HOURS: 24
+      # Apply retention caps within about a minute (default is 5 minutes).
+      KAFKA_LOG_RETENTION_CHECK_INTERVAL_MS: 60000
     ports:
       - "9094:9094"
     volumes:
@@ -50,6 +69,42 @@ services:
       timeout: 10s
       retries: 10
       start_period: 20s
+
+  # One-shot job: creates topics and applies local size caps, so local disk usage
+  # stays bounded however long the stack runs (see docs/kafka-topics.md).
+  kafka-init:
+    image: apache/kafka:4.4.0
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: "no"
+    entrypoint: ["/bin/bash", "-euc"]
+    command:
+      - |
+        create() {
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
+            --topic "$$1" --partitions "$$2" --replication-factor 1
+          /opt/kafka/bin/kafka-configs.sh --bootstrap-server kafka:9092 --alter \
+            --entity-type topics --entity-name "$$1" --add-config "$$3"
+        }
+        # routing.raw: 6 partitions x 256 MiB = ~1.5 GiB maximum, 6 hours, 64 MiB segments
+        create routing.raw 6 retention.bytes=268435456,retention.ms=21600000,segment.bytes=67108864
+
+  ingestor:
+    <<: *go-service
+    build:
+      <<: *go-build
+      args:
+        SERVICE: ingestor
+    image: bgp-disruption/ingestor:local
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BROKERS: kafka:9092
+      LOG_LEVEL: info
+    ports:
+      - "8081:8080"            # health and metrics: http://localhost:8081/metrics
 
 volumes:
   go-mod-cache:

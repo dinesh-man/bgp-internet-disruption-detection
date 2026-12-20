@@ -11,7 +11,7 @@ The project needs a Go toolchain, golangci-lint, buf and protoc-gen-go, plus Kaf
 
 All development runs in containers defined in [`deploy/compose.yaml`](../../deploy/compose.yaml):
 
-- A **`dev` service** built from the `dev` stage of [`deploy/Dockerfile`](../../deploy/Dockerfile): pinned Go toolchain plus pinned golangci-lint, buf and protoc-gen-go. The repository is bind-mounted; Go module, build and lint caches live in named volumes.
+- A **`dev` service** built from the `dev` stage of [`deploy/Dockerfile`](../../deploy/Dockerfile): pinned Go toolchain plus pinned golangci-lint, buf, protoc-gen-go and govulncheck. The repository is bind-mounted; Go module, build and lint caches live in named volumes.
 - **Infrastructure services** (Kafka now; PostgreSQL, MongoDB and Routinator as components need them) on the same compose network, so integration tests reach them by service name (e.g. `kafka:9092`).
 - The Makefile runs Go targets inside the dev container from the host with `make dev-<target>`.
 

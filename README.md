@@ -122,7 +122,7 @@ Each program is built into its own container image and scales independently. Ser
 ## Roadmap
 
 - [x] **Step 0** — Repository foundation, documentation, CI, containerised development
-- [ ] **Step 1** — `ingestor`: RIS Live → Kafka, reconnects, backpressure, graceful shutdown, metrics, 24-hour feed measurement
+- [x] **Step 1** — `ingestor`: RIS Live → Kafka, reconnects, backpressure, graceful shutdown, metrics, hardened container *(24-hour feed measurement pending)*
 - [ ] **Step 2** — `refdata`: country and network-name reference data
 - [ ] **Step 3** — `normalizer`: canonical Protobuf records, dead-letter topic
 - [ ] **Step 4** — `detector`: snapshot bootstrap, routing state, detection rules, RPKI
@@ -148,17 +148,33 @@ Folders appear as the components that need them are built.
 
 ## Development
 
-Everything runs in containers; the only host requirements are **Docker** and **git**. The dev container bundles the pinned Go toolchain, golangci-lint and buf.
+Everything runs in containers; the only host requirements are **Docker** and **git**. The dev container bundles the pinned Go toolchain, golangci-lint, buf and govulncheck.
 
 ```bash
-make dev-up        # build and start the dev container
-make up            # start local infrastructure (Kafka)
-make dev-check     # run what CI runs: gofmt, vet, lint, race tests, build
-make dev-shell     # open a shell inside the dev container
-make help          # list all targets
+make dev-up            # build and start the dev container
+make up                # build and start the stack: Kafka, topic setup, pipeline services
+make logs              # follow pipeline service logs
+make dev-check         # run what CI runs: gofmt, vet, lint, govulncheck, race tests, build
+make dev-test-integration   # integration tests against the running stack
+make image SERVICE=ingestor # build one service's production image
+make dev-shell         # open a shell inside the dev container
+make help              # list all targets
 ```
 
-Any Go target can be run from the host as `make dev-<target>` (for example `make dev-test`).
+Any Go target can be run from the host as `make dev-<target>` (for example `make dev-test`). The ingestor's health and metrics are at <http://localhost:8081/readyz> and <http://localhost:8081/metrics>.
+
+### Live feed and disk usage
+
+The ingestor streams the full RIS Live feed whenever the stack is up — typically 2,500–4,500 messages per second (about 2 MB/s of JSON). To keep a laptop safe, **local Kafka topics are size-capped** by the one-shot `kafka-init` container:
+
+| Topic | Local cap | What happens at the cap |
+|---|---|---|
+| `routing.raw` | 6 partitions × 256 MiB ≈ **1.5 GiB**, and at most 6 hours | Kafka deletes the oldest data; ingestion never stops |
+
+With zstd compression the feed uses roughly 0.3 MB/s on disk, so the cap holds about the most recent 1.5 hours of data — plenty for building and testing the rest of the pipeline. Usage can briefly exceed the cap by up to one 64 MiB segment per partition, because Kafka deletes whole segments and checks once a minute.
+
+- No switch is needed: leave it running. To pause ingestion anyway: `docker compose -f deploy/compose.yaml stop ingestor` (it flushes and exits cleanly).
+- **Production is different by design:** retention is a topic setting, not code. In Kubernetes (Step 8) topics are defined with time-based retention (24 hours, no size cap) and broker disks are sized from the measured rate. The same ingestor image runs in both environments.
 
 ## Documentation
 
@@ -168,6 +184,7 @@ Any Go target can be run from the host as `make dev-<target>` (for example `make
 - [Kafka topics](docs/kafka-topics.md) — topic contracts, keys, ordering and retention
 - [Architecture Decision Records](docs/adr/) — why each major choice was made
 - [Measurements](docs/measurements/) — measured feed rates and benchmarks
+- [Security](SECURITY.md) — security controls and how to report a vulnerability
 
 ## Data attribution
 

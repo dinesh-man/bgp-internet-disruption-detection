@@ -1,15 +1,49 @@
 # syntax=docker/dockerfile:1
 
-ARG GO_VERSION=1.27.4
+# One Dockerfile for every program in cmd/, used unchanged locally and in production.
+#   docker build -f deploy/Dockerfile --target runtime --build-arg SERVICE=ingestor .
 
-# Development image: Go toolchain plus the project's tooling, pinned.
-# Used by the `dev` service in deploy/compose.yaml so nothing is installed on the host.
-FROM golang:${GO_VERSION} AS dev
+ARG GO_VERSION=1.27.5
+
+# ---- base: pinned Go toolchain -------------------------------------------------
+FROM golang:${GO_VERSION} AS base
+WORKDIR /src
+
+# ---- dev: toolchain plus project tooling; local development only, never shipped --
+FROM base AS dev
 ARG GOLANGCI_LINT_VERSION=v2.16.0
 ARG BUF_VERSION=v1.76.0
 ARG PROTOC_GEN_GO_VERSION=v1.36.12
+ARG GOVULNCHECK_VERSION=v1.11.0
 RUN go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_LINT_VERSION} \
  && go install github.com/bufbuild/buf/cmd/buf@${BUF_VERSION} \
  && go install google.golang.org/protobuf/cmd/protoc-gen-go@${PROTOC_GEN_GO_VERSION} \
+ && go install golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION} \
  && rm -rf /root/.cache/go-build /go/pkg/mod
 WORKDIR /workspace
+
+# ---- build: static binary for one program --------------------------------------
+FROM base AS build
+ARG SERVICE
+ARG VERSION=dev
+RUN test -n "${SERVICE}" || (echo "build-arg SERVICE is required" >&2 && exit 1)
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+COPY . .
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
+      -o /out/app ./cmd/${SERVICE}
+
+# ---- runtime: distroless, no shell, non-root -----------------------------------
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS runtime
+ARG SERVICE
+ARG VERSION=dev
+LABEL org.opencontainers.image.source="https://github.com/dinesh-man/bgp-internet-disruption-detection" \
+      org.opencontainers.image.title="${SERVICE}" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.licenses="Apache-2.0"
+COPY --from=build /out/app /app
+USER 65532:65532
+EXPOSE 8080
+ENTRYPOINT ["/app"]

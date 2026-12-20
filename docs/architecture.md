@@ -160,6 +160,7 @@ One PostgreSQL server and one MongoDB server, with **one schema per owner** and 
 | Observability | Structured logs (`slog`), Prometheus metrics, OpenTelemetry traces propagated through Kafka headers |
 | Deployment | Every program builds into its own image and deploys independently |
 | Data | Single writer per schema; no component writes another component's data |
+| Security | Containers run non-root with a read-only filesystem, no Linux capabilities and no privilege escalation; untrusted input is size-limited, minimally parsed and fuzz-tested; HTTP servers set timeouts; dependencies and images are scanned in CI — see [SECURITY.md](../SECURITY.md) |
 
 ## 7. Repository layout
 
@@ -186,7 +187,7 @@ Subfolders inside a component exist only for `migrations/` (embedded SQL) and `t
 |---|---|---|
 | Unit, fuzz, benchmark | `*_test.go` next to the code | `make test` |
 | Fixtures | `<package>/testdata/` | — |
-| Integration (Kafka, Postgres, MongoDB in containers) | `<package>/integration_test.go`, build tag `integration` | `make test-integration` |
+| Integration (against the compose Kafka, PostgreSQL and MongoDB) | `<package>/integration_test.go`, build tag `integration` | `make up`, then `make dev-test-integration` |
 | End-to-end and historical replay | `e2e/` | added with the replay step |
 
 Large MRT archives are never committed; tests record their source URLs and checksums.

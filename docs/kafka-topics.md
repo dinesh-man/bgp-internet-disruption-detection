@@ -20,13 +20,21 @@ flowchart LR
 
 | Topic | Producer | Consumers | Key | Value | Retention | Status |
 |---|---|---|---|---|---|---|
-| `routing.raw` | ingestor | normalizer | collector + peer (e.g. `rrc13\|195.208.208.147`) | Original RIS Live JSON message, unchanged | 24 h | Step 1 |
+| `routing.raw` | ingestor | normalizer | collector + peer (e.g. `rrc13.ripe.net\|195.208.208.147`) | Original RIS Live JSON message, unchanged | 24 h | **Live** |
 | `routing.normalized` | normalizer | detector | prefix | Protobuf `routing.v1.RouteUpdate` — one prefix per record, labelled with origin ASN, network name and country | 24 h | Step 3 |
 | `routing.dlq` | normalizer (and later others) | operators / reprocessing | original key | Original bytes + error headers | 7 days | Step 3 |
 | `routing.anomalies` | detector | correlator | origin ASN | Protobuf `routing.v1.Anomaly` with attached evidence | 7 days | Step 4 |
 | `incidents.events` | api (transactional outbox) | notifier | incident ID | Protobuf `incident.v1.IncidentEvent` | 7 days | Step 7 |
 
-Partition counts are set from measured throughput in Step 1 and recorded here.
+## Partitions and retention per environment
+
+Retention is a topic setting, defined where topics are created — never in service code — so the same images run everywhere.
+
+| Topic | Partitions | Local (compose `kafka-init`) | Production (Helm topic definitions, Step 8) |
+|---|---|---|---|
+| `routing.raw` | 6 | `retention.bytes` 256 MiB per partition (≈1.5 GiB total), `retention.ms` 6 h, `segment.bytes` 64 MiB | `retention.ms` 24 h, no size cap; broker disk sized from measured rate × 24 h × replication factor + headroom; alerts on disk usage and consumer lag |
+
+Six partitions comfortably exceed today's rate (2,500–4,500 msg/s, one producer) and allow up to six normalizer instances. At a size cap Kafka deletes the oldest segment; producers are never blocked. Usage can briefly exceed a cap by up to one segment per partition because deletion runs periodically (every 60 s locally) and removes whole segments.
 
 ## Why these keys
 
@@ -45,7 +53,7 @@ Re-keying between stages is safe because each normalizer instance processes one 
 |---|---|---|
 | `source` | ingestor | `rislive` or `mrt` (replay) |
 | `received_at` | ingestor | When the platform received the message (RFC 3339, UTC) |
-| `schema` | every producer | Fully qualified message type and version, e.g. `routing.v1.RouteUpdate` |
+| `schema` | every producer | Message type and version: `rislive.message.v1` on `routing.raw`, e.g. `routing.v1.RouteUpdate` downstream |
 | `traceparent` | every producer | W3C trace context for OpenTelemetry |
 | `error`, `failed_stage` | DLQ producers | Why and where processing failed |
 
