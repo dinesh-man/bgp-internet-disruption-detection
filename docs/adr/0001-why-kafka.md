@@ -15,6 +15,20 @@
 
 Use **Apache Kafka (KRaft mode)** between every pipeline stage. The ingestor only reads the WebSocket and publishes unchanged messages to `routing.raw`; every later stage is a Kafka consumer group that scales by partitions. Retention is 24 hours on high-volume topics, which also covers the 8-hour MRT snapshot interval used to rebuild detector state on restart.
 
+### Where scaling happens: one ingestor, many consumers
+
+A WebSocket subscription behaves like a broadcast: every connected client receives its own full copy of the stream, and there is no mechanism that splits messages between clients. Several ingestor replicas on the full feed would therefore publish every message several times — more duplicates, not more throughput. One process is also more than enough: parsing a message's envelope costs ~1.8 µs, over 100× headroom at today's 2,500–4,500 messages/s.
+
+So the **ingestor runs as a single replica**, and horizontal scaling starts at Kafka: in a consumer group each partition is assigned to exactly one pod, so adding normalizer, detector or correlator pods splits the work without duplicates. Availability relies on fast restarts; reconnect gaps are measured and can be backfilled from RIPE's MRT archives.
+
+If requirements change, ingestion can scale without redesigning the pipeline:
+
+| Need | Option | How it works |
+|---|---|---|
+| More throughput | Shard by collector | Each replica subscribes to a disjoint set of route collectors (RIS Live `host` filter); replicas receive different messages |
+| Shorter gaps on pod failure | Active–passive | Two replicas; a Kubernetes Lease elects one leader, the standby takes over within seconds |
+| No gaps on pod failure | Active–active + de-duplication | Two full-feed replicas; the normalizer drops duplicates using a deterministic event ID |
+
 ## Alternatives considered
 
 | Option | Why not |

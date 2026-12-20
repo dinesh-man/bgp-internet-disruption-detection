@@ -102,7 +102,7 @@ Each component has one name used everywhere: `cmd/<name>` (program), `internal/<
 
 | Component | Runs as | Consumes | Produces | State | Scales by |
 |---|---|---|---|---|---|
-| **ingestor** | Deployment (live) · Job (replay) | RIS Live WebSocket or MRT update files | `routing.raw` | None | Splitting subscriptions across replicas |
+| **ingestor** | Deployment, 1 replica (live) · Job (replay) | RIS Live WebSocket or MRT update files | `routing.raw` | None | Single replica by design; if ever needed, shard by collector subscription ([ADR-0001](adr/0001-why-kafka.md#where-scaling-happens-one-ingestor-many-consumers)) |
 | **refdata** | CronJob (daily) | RIR delegation files, AS names | Postgres schema `refdata` | None | — |
 | **normalizer** | Deployment | `routing.raw`, reference data (read-only) | `routing.normalized`, `routing.dlq` | Reference data cached in memory | Kafka partitions |
 | **detector** | Deployment (stateful) | `routing.normalized`, MRT snapshot, Routinator | `routing.anomalies` | Routing state in memory | Kafka partitions |
@@ -114,7 +114,7 @@ Third-party containers: Kafka (KRaft mode), PostgreSQL, MongoDB, Routinator.
 
 ### Why these boundaries
 
-- **ingestor is tiny and stateless** — RIS Live disconnects slow readers, so it only reads, stamps and publishes.
+- **ingestor is tiny, stateless and runs as one pod** — RIS Live disconnects slow readers, so it only reads, stamps and publishes. A WebSocket subscription is a broadcast: every connected client receives every message, so extra replicas would add duplicates, not throughput. One process has over 100× headroom; horizontal scaling starts at Kafka, where consumer groups split partitions between pods ([ADR-0001](adr/0001-why-kafka.md#where-scaling-happens-one-ingestor-many-consumers)).
 - **normalizer is separate** — parsing, splitting and enrichment scale independently without ever slowing the ingestor.
 - **detector holds large in-memory state** — routing state for every prefix, partitioned by prefix; it has no database.
 - **correlator is the only writer of incidents and evidence** — if a database is slow, only the correlator waits; detection keeps running.
