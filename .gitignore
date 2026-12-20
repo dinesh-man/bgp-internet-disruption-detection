@@ -1,0 +1,23 @@
+# Build output
+/bin/
+/dist/
+
+# Test and profiling artefacts
+*.test
+*.out
+*.prof
+coverage.*
+
+# Large MRT archives are downloaded on demand into data/, never committed
+/data/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store

@@ -1,0 +1,148 @@
+# Architecture
+
+This document describes the components, how data flows between them, who owns which data, and the engineering rules every component follows. Background: [concepts](concepts.md) · [data sources](data-sources.md) · [Kafka topics](kafka-topics.md) · [ADRs](adr/).
+
+## 1. Context
+
+```mermaid
+flowchart LR
+    subgraph External
+        RIS[RIPE RIS Live]
+        ARCH[RIPE MRT archives]
+        RIR[RIR delegation files]
+        ASN[AS names source]
+        RPKI[RPKI repositories]
+    end
+    subgraph Platform
+        P[Detection pipeline]
+    end
+    USERS[Researchers · journalists ·<br/>digital-rights investigators ·<br/>network operators]
+    RIS --> P
+    ARCH --> P
+    RIR --> P
+    ASN --> P
+    RPKI -->|via Routinator| P
+    P -->|incident reports, API, alerts| USERS
+```
+
+## 2. Pipeline
+
+```mermaid
+flowchart LR
+    RIS[RIS Live] --> ING[ingestor]
+    MRT[MRT update files] --> ING
+    ING -->|routing.raw| NOR[normalizer]
+    NOR -->|routing.normalized| DET[detector]
+    NOR -->|routing.dlq| DLQ[(dead letters)]
+    DET -->|routing.anomalies| COR[correlator]
+    REF[refdata · daily] --> PGREF[(Postgres: refdata)]
+    PGREF -.read.-> NOR
+    SNAP[MRT snapshot] -.startup.-> DET
+    ROUT[Routinator] -.validated ROAs.-> DET
+    COR --> PGINC[(Postgres: incidents)]
+    COR --> MONGO[(MongoDB: evidence)]
+    PGINC -.read.-> API[api]
+    MONGO -.read.-> API
+    API -->|incidents.events| NOT[notifier]
+```
+
+## 3. Components
+
+Each component has one name used everywhere: `cmd/<name>` (program), `internal/<name>` (logic), container image and Kubernetes workload.
+
+| Component | Runs as | Consumes | Produces | State | Scales by |
+|---|---|---|---|---|---|
+| **ingestor** | Deployment (live) · Job (replay) | RIS Live WebSocket or MRT update files | `routing.raw` | None | Splitting subscriptions across replicas |
+| **refdata** | CronJob (daily) | RIR delegation files, AS names | Postgres schema `refdata` | None | — |
+| **normalizer** | Deployment | `routing.raw`, reference data (read-only) | `routing.normalized`, `routing.dlq` | Reference data cached in memory | Kafka partitions |
+| **detector** | Deployment (stateful) | `routing.normalized`, MRT snapshot, Routinator | `routing.anomalies` | Routing state in memory | Kafka partitions |
+| **correlator** | Deployment (stateful) | `routing.anomalies` | Postgres schema `incidents`, MongoDB evidence, reports | Per-network/country baselines | Kafka partitions |
+| **api** *(planned)* | Deployment | Incidents and evidence (read-only) | REST, WebSocket; `incidents.events` via outbox | None | Replicas |
+| **notifier** *(planned)* | Deployment | `incidents.events` | Webhook deliveries | Delivery attempts | Kafka partitions |
+
+Third-party containers: Kafka (KRaft mode), PostgreSQL, MongoDB, Routinator.
+
+### Why these boundaries
+
+- **ingestor is tiny and stateless** — RIS Live disconnects slow readers, so it only reads, stamps and publishes.
+- **normalizer is separate** — parsing, splitting and enrichment scale independently without ever slowing the ingestor.
+- **detector holds large in-memory state** — routing state for every prefix, partitioned by prefix; it has no database.
+- **correlator is the only writer of incidents and evidence** — if a database is slow, only the correlator waits; detection keeps running.
+- **refdata is a batch job** — reference data changes daily, so it is not a long-running service.
+
+## 4. Key design problems
+
+| Problem | Approach | ADR |
+|---|---|---|
+| Never lose live data | Non-blocking ingestor with bounded buffer and asynchronous Kafka producer; reconnect gaps measured | [0001](adr/0001-why-kafka.md) |
+| Ordering | `routing.raw` keyed by collector + peer (per-peer order); re-keyed by prefix, then by origin ASN. Each stage preserves the order it needs | planned |
+| Event time vs arrival time | Detection uses the BGP message timestamp; watermarks bound late data | planned |
+| Starting state | Detector loads the latest MRT snapshot, then consumes Kafka from the snapshot time (Kafka retention 24 h > 8 h snapshot interval). No checkpoint topic | planned |
+| Memory footprint | Compact per-prefix peer bitsets instead of full AS paths per peer (≈1.2 M prefixes × 512 bits ≈ 77 MB) | planned |
+| Peer session resets | `RIS_PEER_STATE` events distinguish one peer going down from real visibility loss | planned |
+| Duplicates and retries | At-least-once delivery, idempotent consumers, dead-letter topic | planned |
+| Reproducibility | Reports record source files/offsets, rule versions and a content hash; replay must reproduce the hash | planned |
+
+## 5. Data ownership
+
+One PostgreSQL server and one MongoDB server, with **one schema per owner** and **exactly one writer per schema**. Readers use read-only database roles. Migrations live with the owning component (`internal/<owner>/migrations/`).
+
+| Data | Store | Owner (only writer) | Read-only readers |
+|---|---|---|---|
+| Reference data (country, network names) | Postgres `refdata` | refdata | normalizer |
+| Incidents, timelines | Postgres `incidents` | correlator | api, notifier |
+| Evidence documents | MongoDB `evidence` | correlator | api |
+| Users, roles, watchlists | Postgres `api` | api | notifier |
+| Routing state | Memory | detector | — |
+
+## 6. Engineering rules
+
+| Area | Rule |
+|---|---|
+| Communication | Components talk only through Kafka topics (or an explicitly defined API) |
+| Imports | A component never imports another component's package — enforced by `depguard` in [.golangci.yml](../.golangci.yml) |
+| Shared code | Only `internal/domain` (stable domain types) and `internal/platform` (plumbing) |
+| Contracts | Versioned Protobuf messages in `proto/`; `buf lint` and `buf breaking` in CI ([ADR-0003](adr/0003-protobuf-without-schema-registry.md)) |
+| Delivery | At-least-once; every consumer is idempotent |
+| Ordering | Defined per topic by its message key ([kafka-topics.md](kafka-topics.md)) |
+| Configuration | Environment variables, validated per component at startup |
+| Lifecycle | Every component handles SIGTERM: stop intake, drain in-flight work, commit offsets, close connections |
+| Observability | Structured logs (`slog`), Prometheus metrics, OpenTelemetry traces propagated through Kafka headers |
+| Deployment | Every program builds into its own image and deploys independently |
+| Data | Single writer per schema; no component writes another component's data |
+
+## 7. Repository layout
+
+```
+cmd/<component>/main.go     wiring only: config, dependencies, run, graceful shutdown
+internal/<component>/       component logic; flat files, same name as in cmd/
+internal/domain/            shared domain types (Prefix, ASN, RouteUpdate, Incident)
+internal/platform/          shared plumbing: config, lifecycle, health, telemetry
+internal/platform/kafka/    } separate packages only because they pull heavy
+internal/platform/postgres/ } dependencies that not every component needs
+internal/platform/mongo/    }
+internal/platform/mrt/      }
+proto/<name>/v1/            Kafka message contracts and generated Go code
+e2e/                        cross-component end-to-end and replay tests
+deploy/                     Dockerfile, compose.yaml, Helm chart
+docs/                       this documentation
+```
+
+Subfolders inside a component exist only for `migrations/` (embedded SQL) and `testdata/` (fixtures).
+
+## 8. Testing
+
+| Type | Location | Command |
+|---|---|---|
+| Unit, fuzz, benchmark | `*_test.go` next to the code | `make test` |
+| Fixtures | `<package>/testdata/` | — |
+| Integration (Kafka, Postgres, MongoDB in containers) | `<package>/integration_test.go`, build tag `integration` | `make test-integration` |
+| End-to-end and historical replay | `e2e/` | added with the replay step |
+
+Large MRT archives are never committed; tests record their source URLs and checksums.
+
+## 9. Development and deployment
+
+- **Development:** fully containerised — a dev container with the pinned Go toolchain, golangci-lint and buf, plus infrastructure containers, all in [deploy/compose.yaml](../deploy/compose.yaml) ([ADR-0004](adr/0004-containerised-development.md)).
+- **Images:** one multi-stage [Dockerfile](../deploy/Dockerfile); each program becomes its own small runtime image.
+- **Kubernetes (Step 8):** one Helm chart with a template per component; KEDA scales consumers on Kafka consumer lag.

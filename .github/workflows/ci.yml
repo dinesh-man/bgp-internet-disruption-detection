@@ -1,0 +1,58 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      # Go jobs are skipped until the first package exists (repository bootstrap only).
+      - name: Detect Go packages
+        id: detect
+        run: |
+          if [ -n "$(go list ./... 2>/dev/null)" ]; then echo "has_go=true" >> "$GITHUB_OUTPUT"; else echo "has_go=false" >> "$GITHUB_OUTPUT"; fi
+
+      - name: gofmt
+        if: steps.detect.outputs.has_go == 'true'
+        run: make fmt-check
+
+      - name: go vet
+        if: steps.detect.outputs.has_go == 'true'
+        run: make vet
+
+      - name: golangci-lint
+        if: steps.detect.outputs.has_go == 'true'
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.16.0
+
+      - name: Unit tests (race)
+        if: steps.detect.outputs.has_go == 'true'
+        run: make test-race
+
+      - name: Build
+        if: steps.detect.outputs.has_go == 'true'
+        run: make build
+
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Validate compose file
+        run: docker compose -f deploy/compose.yaml config --quiet

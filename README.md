@@ -1,0 +1,144 @@
+# BGP Internet Disruption Detection
+
+> An open-source, evidence-first Internet disruption detection platform. It processes the global BGP routing stream in real time to detect candidate disruptions — visibility loss, origin changes and RPKI-invalid announcements — for networks and countries, and turns them into explainable, reproducible incident reports that separate what the evidence establishes from what it does not.
+
+[![ci](https://github.com/dinesh-man/bgp-internet-disruption-detection/actions/workflows/ci.yml/badge.svg)](https://github.com/dinesh-man/bgp-internet-disruption-detection/actions/workflows/ci.yml)
+
+**Status:** early development. The repository foundation and documentation are in place; services are being built one at a time in pipeline order (see [Roadmap](#roadmap)).
+
+---
+
+## Why this exists
+
+When an ISP, a region or a whole country suddenly loses Internet connectivity, people lose access to emergency information, payments, healthcare, education and each other. During conflicts and political crises, disruptions can also hide what is happening. Access Now's #KeepItOn coalition documented **at least 313 Internet shutdowns in 52 countries in 2025** — a new record ([source](https://www.accessnow.org/press-release/rising-and-resisting-in-the-darkness-internet-shutdowns-in-2025/)). Accidental routing failures matter too: in October 2021 a routing withdrawal took Facebook, Instagram and WhatsApp offline worldwide for about six hours ([Meta engineering report](https://engineering.fb.com/2021/10/05/networking-traffic/outage-details/)).
+
+For an end user, a routing mistake, an infrastructure failure and a deliberate shutdown all look the same: *the Internet stopped working*. Telling them apart — quickly, independently and verifiably — requires evidence. That is the problem this project addresses:
+
+> When connectivity suddenly drops for a network or a country, **what happened at the routing level, which networks are affected, since when, how confident are we, and what does the evidence *not* establish?**
+
+New to BGP? Start with **[docs/concepts.md](docs/concepts.md)** — it explains everything using the example of a home user on an Airtel fibre connection.
+
+## What it does
+
+1. **Listens** to the live global BGP routing stream from RIPE NCC's Routing Information Service (≈2,400 messages/second measured).
+2. **Keeps a live picture** of which networks can reach which address blocks, starting from a full routing snapshot.
+3. **Detects** candidate disruptions: sudden visibility loss, unexpected origin changes (possible hijacks) and RPKI-invalid announcements.
+4. **Correlates** them into incidents per network and per country, compared with normal behaviour.
+5. **Reports** each incident with its evidence, the exact public data it was derived from, and an explicit evidence status:
+
+| Evidence status | Meaning | Example |
+|---|---|---|
+| **Observed** | Seen directly in routing data | "400 prefixes withdrawn, seen by 298 of 310 peers" |
+| **Assessed** | Derived using reference data | "Network registered in India; announcement is RPKI-invalid" |
+| **Requires corroboration** | Needs non-routing evidence | "Whether traffic actually stopped" |
+| **Not established** | Never claimed automatically | "Cause or intent, e.g. government-ordered" |
+
+Every report is **reproducible**: anyone can replay the same public RIPE archive files and get the same result.
+
+### What it deliberately does not do
+
+- Prove intent or attribute a shutdown to an actor.
+- Detect local outages (a cut fibre in one street) or blocking inside an ISP that leaves routes untouched — these are invisible to BGP and are stated as limitations.
+- Mitigate routing incidents or replace official sources and established platforms.
+
+## How it fits with existing tools
+
+| Tool | What it does | Relationship to this project |
+|---|---|---|
+| [RIPE RIS](https://www.ripe.net/analyse/internet-measurements/routing-information-service-ris/) | Collects global routing data | Primary data source |
+| [BGPalerter](https://github.com/nttgin/BGPalerter), [ARTEMIS](https://github.com/FORTH-ICS-INSPIRE/artemis) | Let network operators monitor *their own* prefixes | Not competing; hijack and RPKI checks are used here only as supporting evidence |
+| [IODA](https://ioda.inetintel.cc.gatech.edu/) | Multi-signal outage detection and dashboards | Closest overlap; planned as an independent corroboration source |
+| [Cloudflare Radar](https://radar.cloudflare.com/) | Traffic-based outage reporting | Optional future corroboration (CC BY-NC data licence) |
+| [OONI](https://ooni.org/) | Website and app blocking measurements | Covers what BGP cannot see; future work |
+| [Access Now #KeepItOn](https://www.accessnow.org/keepiton/) | Documents shutdowns and their impact | Historical labels for validation |
+
+The focus here is routing-level reconstruction, evidence provenance and reproducibility — complementary to the platforms above, not a replacement for them.
+
+## How it works
+
+```mermaid
+flowchart LR
+    RIS[RIS Live<br/>WebSocket] --> ING[ingestor]
+    MRT[RIPE MRT archives<br/>replay] --> ING
+    ING -->|routing.raw| NOR[normalizer]
+    NOR -->|routing.normalized| DET[detector]
+    DET -->|routing.anomalies| COR[correlator]
+    REF[refdata<br/>daily job] --> PGR[(PostgreSQL<br/>reference data)]
+    PGR -.-> NOR
+    SNAP[MRT snapshot] -.-> DET
+    RPKI[Routinator<br/>RPKI] -.-> DET
+    COR --> PGI[(PostgreSQL<br/>incidents)]
+    COR --> MDB[(MongoDB<br/>evidence)]
+```
+
+| Component | Program | Package | Role |
+|---|---|---|---|
+| ingestor | `cmd/ingestor` | `internal/ingestor` | Brings routing data in — live from RIS Live or historical MRT replay — and publishes it unchanged |
+| refdata | `cmd/refdata` | `internal/refdata` | Daily job: country of registration and network names into PostgreSQL |
+| normalizer | `cmd/normalizer` | `internal/normalizer` | Splits raw messages into one record per prefix, labels network and country |
+| detector | `cmd/detector` | `internal/detector` | Live routing state; flags visibility loss, origin changes and RPKI-invalid routes |
+| correlator | `cmd/correlator` | `internal/correlator` | Groups anomalies into incidents, stores evidence, writes reproducible reports |
+| api *(planned)* | `cmd/api` | `internal/api` | REST and WebSocket access with authentication and RBAC |
+| notifier *(planned)* | `cmd/notifier` | `internal/notifier` | Webhook delivery of incident updates |
+
+Each program is built into its own container image and scales independently. Services communicate only through Kafka topics with versioned Protobuf contracts. Details: [docs/architecture.md](docs/architecture.md) · [docs/kafka-topics.md](docs/kafka-topics.md) · [docs/data-sources.md](docs/data-sources.md).
+
+**Tech stack:** Go · Apache Kafka (KRaft) · PostgreSQL · MongoDB · Protobuf (buf) · Docker · Kubernetes · Helm · KEDA · OpenTelemetry.
+
+## Roadmap
+
+- [x] **Step 0** — Repository foundation, documentation, CI, containerised development
+- [ ] **Step 1** — `ingestor`: RIS Live → Kafka, reconnects, backpressure, graceful shutdown, metrics, 24-hour feed measurement
+- [ ] **Step 2** — `refdata`: country and network-name reference data
+- [ ] **Step 3** — `normalizer`: canonical Protobuf records, dead-letter topic
+- [ ] **Step 4** — `detector`: snapshot bootstrap, routing state, detection rules, RPKI
+- [ ] **Step 5** — `correlator`: incidents, evidence, reproducible reports
+- [ ] **Step 6** — Historical replay and validation (e.g. the October 2021 Facebook outage) — *pipeline complete*
+- [ ] **Step 7** — `api` and `notifier`
+- [ ] **Step 8** — Kubernetes deployment: Helm, KEDA autoscaling on consumer lag, observability
+
+## Repository layout
+
+```
+cmd/<component>/main.go     one program per component (wiring only)
+internal/<component>/       that component's logic — same name as in cmd/
+internal/domain/            shared domain types
+internal/platform/          shared plumbing (config, lifecycle, telemetry, Kafka, databases)
+proto/                      versioned Kafka message contracts
+e2e/                        end-to-end pipeline tests
+deploy/                     Dockerfile, compose stack, Helm chart
+docs/                       concepts, data sources, architecture, ADRs, measurements
+```
+
+Folders appear as the components that need them are built.
+
+## Development
+
+Everything runs in containers; the only host requirements are **Docker** and **git**. The dev container bundles the pinned Go toolchain, golangci-lint and buf.
+
+```bash
+make dev-up        # build and start the dev container
+make up            # start local infrastructure (Kafka)
+make dev-check     # run what CI runs: gofmt, vet, lint, race tests, build
+make dev-shell     # open a shell inside the dev container
+make help          # list all targets
+```
+
+Any Go target can be run from the host as `make dev-<target>` (for example `make dev-test`).
+
+## Documentation
+
+- [Concepts](docs/concepts.md) — BGP, networks, prefixes and RPKI, explained with an everyday example
+- [Data sources](docs/data-sources.md) — each feed, what it answers and how it is consumed
+- [Architecture](docs/architecture.md) — components, data ownership and engineering rules
+- [Kafka topics](docs/kafka-topics.md) — topic contracts, keys, ordering and retention
+- [Architecture Decision Records](docs/adr/) — why each major choice was made
+- [Measurements](docs/measurements/) — measured feed rates and benchmarks
+
+## Data attribution
+
+Routing data is provided by the [RIPE NCC Routing Information Service](https://www.ripe.net/analyse/internet-measurements/routing-information-service-ris/). Reference data comes from the Regional Internet Registries and other sources listed in [docs/data-sources.md](docs/data-sources.md), each subject to its own terms of use.
+
+## License
+
+[Apache License 2.0](LICENSE)

@@ -1,0 +1,166 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/dinesh-man/bgp-internet-disruption-detection
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - contextcheck
+    - depguard
+    - errorlint
+    - errname
+    - gocritic
+    - gosec
+    - misspell
+    - nilerr
+    - noctx
+    - revive
+    - unconvert
+  settings:
+    # Service isolation: a service (cmd/X + internal/X) may import only the shared
+    # packages (internal/domain, internal/platform/..., proto/...), never another service.
+    # Services talk to each other through Kafka topics and their Protobuf contracts.
+    depguard:
+      rules:
+        ingestor:
+          files: ["**/cmd/ingestor/**", "**/internal/ingestor/**"]
+          deny:
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/refdata
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/normalizer
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/detector
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/correlator
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/api
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/notifier
+              desc: services communicate via Kafka contracts, not imports
+        refdata:
+          files: ["**/cmd/refdata/**", "**/internal/refdata/**"]
+          deny:
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/ingestor
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/normalizer
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/detector
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/correlator
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/api
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/notifier
+              desc: services communicate via Kafka contracts, not imports
+        normalizer:
+          files: ["**/cmd/normalizer/**", "**/internal/normalizer/**"]
+          deny:
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/ingestor
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/refdata
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/detector
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/correlator
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/api
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/notifier
+              desc: services communicate via Kafka contracts, not imports
+        detector:
+          files: ["**/cmd/detector/**", "**/internal/detector/**"]
+          deny:
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/ingestor
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/refdata
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/normalizer
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/correlator
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/api
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/notifier
+              desc: services communicate via Kafka contracts, not imports
+        correlator:
+          files: ["**/cmd/correlator/**", "**/internal/correlator/**"]
+          deny:
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/ingestor
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/refdata
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/normalizer
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/detector
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/api
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/notifier
+              desc: services communicate via Kafka contracts, not imports
+        api:
+          files: ["**/cmd/api/**", "**/internal/api/**"]
+          deny:
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/ingestor
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/refdata
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/normalizer
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/detector
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/correlator
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/notifier
+              desc: services communicate via Kafka contracts, not imports
+        notifier:
+          files: ["**/cmd/notifier/**", "**/internal/notifier/**"]
+          deny:
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/ingestor
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/refdata
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/normalizer
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/detector
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/correlator
+              desc: services communicate via Kafka contracts, not imports
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/api
+              desc: services communicate via Kafka contracts, not imports
+        # Shared packages must never depend on a service.
+        shared:
+          files: ["**/internal/domain/**", "**/internal/platform/**", "**/proto/**"]
+          deny:
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/ingestor
+              desc: shared packages must not depend on services
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/refdata
+              desc: shared packages must not depend on services
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/normalizer
+              desc: shared packages must not depend on services
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/detector
+              desc: shared packages must not depend on services
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/correlator
+              desc: shared packages must not depend on services
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/api
+              desc: shared packages must not depend on services
+            - pkg: github.com/dinesh-man/bgp-internet-disruption-detection/internal/notifier
+              desc: shared packages must not depend on services
+  exclusions:
+    presets:
+      - common-false-positives
+      - std-error-handling
+    rules:
+      - path: _test\.go
+        linters:
+          - gosec

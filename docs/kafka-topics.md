@@ -1,0 +1,55 @@
+# Kafka topics
+
+Topics are named after the pipeline stage that produces them, so the flow reads in order: `routing.raw` → `routing.normalized` → `routing.anomalies`. Topics are created explicitly (auto-creation is disabled) with the partition count and retention below.
+
+| Topic | Producer | Consumers | Key | Value | Retention | Status |
+|---|---|---|---|---|---|---|
+| `routing.raw` | ingestor | normalizer | collector + peer (e.g. `rrc13\|195.208.208.147`) | Original RIS Live JSON message, unchanged | 24 h | Step 1 |
+| `routing.normalized` | normalizer | detector | prefix | Protobuf `routing.v1.RouteUpdate` — one prefix per record, labelled with origin ASN, network name and country | 24 h | Step 3 |
+| `routing.dlq` | normalizer (and later others) | operators / reprocessing | original key | Original bytes + error headers | 7 days | Step 3 |
+| `routing.anomalies` | detector | correlator | origin ASN | Protobuf `routing.v1.Anomaly` with attached evidence | 7 days | Step 4 |
+| `incidents.events` | api (transactional outbox) | notifier | incident ID | Protobuf `incident.v1.IncidentEvent` | 7 days | Step 7 |
+
+Partition counts are set from measured throughput in Step 1 and recorded here.
+
+## Why these keys
+
+| Topic | Key | Guarantee it provides |
+|---|---|---|
+| `routing.raw` | collector + peer | All messages from one peer stay in order — needed because an announcement followed by a withdrawal must not be reordered |
+| `routing.normalized` | prefix | All changes for one prefix go to the same detector instance, which owns that prefix's state |
+| `routing.anomalies` | origin ASN | All anomalies for one network reach the same correlator instance, which aggregates them into one incident |
+| `incidents.events` | incident ID | Updates for one incident are delivered in order |
+
+Re-keying between stages is safe because each normalizer instance processes one peer's messages sequentially, so per-(peer, prefix) order is preserved into `routing.normalized`.
+
+## Record headers
+
+| Header | Set by | Meaning |
+|---|---|---|
+| `source` | ingestor | `rislive` or `mrt` (replay) |
+| `received_at` | ingestor | When the platform received the message (RFC 3339, UTC) |
+| `schema` | every producer | Fully qualified message type and version, e.g. `routing.v1.RouteUpdate` |
+| `traceparent` | every producer | W3C trace context for OpenTelemetry |
+| `error`, `failed_stage` | DLQ producers | Why and where processing failed |
+
+## Event envelope
+
+Every Protobuf message on `routing.normalized` and later topics carries:
+
+| Field | Meaning |
+|---|---|
+| `event_id` | Deterministic ID (derived from source reference) so duplicates can be detected |
+| `source` | `rislive` or `mrt` |
+| `collector`, `peer`, `peer_asn` | Which observation point reported it |
+| `event_time` | When the BGP message was observed by the collector |
+| `received_time` | When the platform received it |
+| `source_ref` | Where the original can be found again (archive file and position, or live receive metadata) |
+
+The Kafka key is part of the topic contract above and is not duplicated in the payload.
+
+## Delivery semantics
+
+- **At-least-once.** Consumers commit offsets only after their output is durably produced or stored.
+- **Idempotent consumers.** Duplicate records (same `event_id`) have no additional effect.
+- **Poison messages** go to `routing.dlq` with error headers instead of blocking a partition.
