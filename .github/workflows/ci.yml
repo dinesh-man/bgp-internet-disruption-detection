@@ -44,11 +44,45 @@ jobs:
       - name: Build
         run: make build
 
+  proto:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # buf breaking compares against earlier commits
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install buf and protoc-gen-go
+        run: |
+          go install github.com/bufbuild/buf/cmd/buf@v1.76.0
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+
+      - name: buf lint
+        run: buf lint
+
+      - name: Generated code is up to date
+        run: |
+          buf generate
+          git diff --exit-code -- proto/ || (echo "run 'make generate' and commit the result" && exit 1)
+
+      - name: buf breaking
+        run: |
+          # Pull requests are compared with main; pushes with the previous commit.
+          against=${{ github.event_name == 'pull_request' && 'origin/main' || 'HEAD~1' }}
+          if git cat-file -e "$against:proto" 2>/dev/null; then
+            buf breaking --against ".git#ref=$against,subdir=proto"
+          else
+            echo "no contracts at $against yet; nothing to compare"
+          fi
+
   image:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        service: [ingestor, refdata, migrate]
+        service: [ingestor, refdata, normalizer, migrate]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

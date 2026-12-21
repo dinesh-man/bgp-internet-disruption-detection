@@ -1,0 +1,76 @@
+syntax = "proto3";
+
+package routing.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/dinesh-man/bgp-internet-disruption-detection/proto/routing/v1;routingv1";
+
+// RoutingEvent is one record on the routing.normalized topic: either a change to
+// one prefix's route as reported by one peer, or a change in a peer's BGP session.
+//
+// Compatibility rules (see docs/kafka-topics.md): add fields with new numbers,
+// never reuse or renumber a field, and reserve the numbers of removed fields.
+message RoutingEvent {
+  // Deterministic identifier derived from the event's content; duplicates share it.
+  string event_id = 1;
+  // Where the data came from: "rislive" or "mrt".
+  string source = 2;
+  // Route collector that observed the event, e.g. "rrc13.ripe.net".
+  string collector = 3;
+  // IP address of the peer (BGP neighbour) that reported the event.
+  string peer = 4;
+  // Autonomous system number of the peer.
+  uint32 peer_asn = 5;
+  // When the route collector observed the BGP message.
+  google.protobuf.Timestamp event_time = 6;
+  // When this platform received the message.
+  google.protobuf.Timestamp received_time = 7;
+  // Where the original message can be found again (RIS Live message id, or MRT file and position).
+  string source_ref = 8;
+
+  oneof payload {
+    RouteChange route = 10;
+    PeerStateChange peer_state = 11;
+  }
+}
+
+// RouteChange is an announcement or withdrawal of a single prefix.
+message RouteChange {
+  Action action = 1;
+  // Canonical CIDR prefix, e.g. "203.0.113.0/24" or "2001:db8::/32".
+  string prefix = 2;
+  // AS path from the peer to the origin; empty for withdrawals.
+  repeated uint32 as_path = 3;
+  // Next-hop address; empty for withdrawals.
+  string next_hop = 4;
+  // Network that originates the prefix (last AS in the path); 0 when unknown,
+  // for example on withdrawals or when the path ends in an AS set.
+  uint32 origin_asn = 5;
+  // Registered name and country of the origin network; empty when unknown.
+  string origin_name = 6;
+  string origin_country = 7;
+  // Country the most specific registered address block containing the prefix is
+  // registered to; empty when no registered block contains it.
+  string prefix_country = 8;
+}
+
+// Action says whether a prefix became reachable or unreachable through the peer.
+enum Action {
+  ACTION_UNSPECIFIED = 0;
+  ACTION_ANNOUNCE = 1;
+  ACTION_WITHDRAW = 2;
+}
+
+// PeerStateChange reports that a peer's BGP session with the route collector went
+// up or down. When a session goes down, all routes learned from that peer are gone.
+message PeerStateChange {
+  PeerState state = 1;
+}
+
+// PeerState is the state of a peer's BGP session.
+enum PeerState {
+  PEER_STATE_UNSPECIFIED = 0;
+  PEER_STATE_UP = 1;
+  PEER_STATE_DOWN = 2;
+}

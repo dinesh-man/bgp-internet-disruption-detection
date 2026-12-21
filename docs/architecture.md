@@ -115,7 +115,7 @@ Third-party containers: Kafka (KRaft mode), PostgreSQL, MongoDB, Routinator.
 ### Why these boundaries
 
 - **ingestor is tiny, stateless and runs as one pod** — RIS Live disconnects slow readers, so it only reads, stamps and publishes. A WebSocket subscription is a broadcast: every connected client receives every message, so extra replicas would add duplicates, not throughput. One process has over 100× headroom; horizontal scaling starts at Kafka, where consumer groups split partitions between pods ([ADR-0001](adr/0001-why-kafka.md#where-scaling-happens-one-ingestor-many-consumers)).
-- **normalizer is separate** — parsing, splitting and enrichment scale independently without ever slowing the ingestor.
+- **normalizer is separate** — parsing, splitting and enrichment scale independently without ever slowing the ingestor. It keeps the reference data (~47 MiB for ~460,000 entries) in memory, looks up each prefix's registered country by longest-prefix match ("the most specific registered block containing this prefix") and swaps in a new snapshot atomically when the refdata job loads new data, so lookups never wait for a lock or a database round-trip. On one CPU core it processes about 70,000 raw messages/s while catching up on a backlog — more than 15× the live rate.
 - **detector holds large in-memory state** — routing state for every prefix, partitioned by prefix; it has no database.
 - **correlator is the only writer of incidents and evidence** — if a database is slow, only the correlator waits; detection keeps running.
 - **refdata is a batch job** — reference data changes daily, so it is not a long-running service. It downloads all sources in parallel, validates everything, then replaces the data in one transaction; any failure leaves the previous data untouched ([data-sources.md](data-sources.md#how-a-load-works)).
@@ -125,11 +125,11 @@ Third-party containers: Kafka (KRaft mode), PostgreSQL, MongoDB, Routinator.
 | Problem | Approach | ADR |
 |---|---|---|
 | Never lose live data | Non-blocking ingestor with bounded buffer and asynchronous Kafka producer; reconnect gaps measured | [0001](adr/0001-why-kafka.md) |
-| Ordering | `routing.raw` keyed by collector + peer (per-peer order); re-keyed by prefix, then by origin ASN. Each stage preserves the order it needs | planned |
+| Ordering | `routing.raw` keyed by collector + peer (per-peer order); re-keyed by canonical prefix, then by origin ASN. Each stage preserves the order it needs | [kafka-topics.md](kafka-topics.md#why-these-keys) |
 | Event time vs arrival time | Detection uses the BGP message timestamp; watermarks bound late data | planned |
 | Starting state | Detector loads the latest MRT snapshot, then consumes Kafka from the snapshot time (Kafka retention 24 h > 8 h snapshot interval). No checkpoint topic | planned |
 | Memory footprint | Compact per-prefix peer bitsets instead of full AS paths per peer (≈1.2 M prefixes × 512 bits ≈ 77 MB) | planned |
-| Peer session resets | `RIS_PEER_STATE` events distinguish one peer going down from real visibility loss | planned |
+| Peer session resets | Peer up/down events (RIS `STATE` messages) are written to every partition of `routing.normalized`, so each detector instance can tell one peer going down from real visibility loss | [kafka-topics.md](kafka-topics.md#why-these-keys) |
 | Duplicates and retries | At-least-once delivery, idempotent consumers, dead-letter topic | planned |
 | Reproducibility | Reports record source files/offsets, rule versions and a content hash; replay must reproduce the hash | planned |
 

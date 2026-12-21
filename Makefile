@@ -1,9 +1,9 @@
 COMPOSE  := docker compose -f deploy/compose.yaml
-SERVICES := ingestor refdata
+SERVICES := ingestor refdata normalizer
 VERSION  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
 
 .DEFAULT_GOAL := help
-.PHONY: help build test test-race test-integration vet fmt fmt-check lint vuln tidy check \
+.PHONY: help build test test-race test-integration vet fmt fmt-check lint vuln tidy check generate proto-lint \
 	up down logs migrate migrate-status refdata image dev-up dev-shell dev-down
 
 help: ## Show available targets
@@ -22,7 +22,7 @@ test-race: ## Run unit tests with the race detector
 
 test-integration: ## Migrate the test database, then run integration tests (make up first)
 	goose -dir migrations postgres "$$POSTGRES_TEST_MIGRATOR_URL" up
-	go test -race -count=1 -tags integration ./...
+	go test -race -count=1 -p 1 -tags integration ./... # -p 1: packages share the test database
 
 vet: ## Run go vet
 	go vet ./...
@@ -42,7 +42,13 @@ vuln: ## Check dependencies and code for known vulnerabilities
 tidy: ## Tidy go.mod/go.sum
 	go mod tidy
 
-check: fmt-check vet lint vuln test-race build ## Everything CI runs
+generate: ## Generate Go code from proto/ (commit the result)
+	buf generate
+
+proto-lint: ## Lint the Protobuf contracts
+	buf lint
+
+check: fmt-check vet lint vuln proto-lint test-race build ## Everything CI runs
 
 # ---- Host targets: local stack, images and dev container ----
 

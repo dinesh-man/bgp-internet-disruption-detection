@@ -21,8 +21,8 @@ flowchart LR
 | Topic | Producer | Consumers | Key | Value | Retention | Status |
 |---|---|---|---|---|---|---|
 | `routing.raw` | ingestor | normalizer | collector + peer (e.g. `rrc13.ripe.net\|195.208.208.147`) | Original RIS Live JSON message, unchanged | 24 h | **Live** |
-| `routing.normalized` | normalizer | detector | prefix | Protobuf `routing.v1.RouteUpdate` — one prefix per record, labelled with origin ASN, network name and country | 24 h | Step 3 |
-| `routing.dlq` | normalizer (and later others) | operators / reprocessing | original key | Original bytes + error headers | 7 days | Step 3 |
+| `routing.normalized` | normalizer | detector | prefix (canonical form); peer state: written to every partition | Protobuf `routing.v1.RoutingEvent` ([contract](../proto/routing/v1/routing_event.proto)) — one route change per prefix, labelled with origin network and registered country, or one peer session change | 24 h | **Live** |
+| `routing.dlq` | normalizer (and later others) | operators / reprocessing | original key | Original bytes + error headers | 7 days | **Live** |
 | `routing.anomalies` | detector | correlator | origin ASN | Protobuf `routing.v1.Anomaly` with attached evidence | 7 days | Step 4 |
 | `incidents.events` | api (transactional outbox) | notifier | incident ID | Protobuf `incident.v1.IncidentEvent` | 7 days | Step 7 |
 
@@ -33,8 +33,10 @@ Retention is a topic setting, defined where topics are created — never in serv
 | Topic | Partitions | Local (compose `kafka-init`) | Production (Helm topic definitions, Step 8) |
 |---|---|---|---|
 | `routing.raw` | 6 | `retention.bytes` 256 MiB per partition (≈1.5 GiB total), `retention.ms` 6 h, `segment.bytes` 64 MiB | `retention.ms` 24 h, no size cap; broker disk sized from measured rate × 24 h × replication factor + headroom; alerts on disk usage and consumer lag |
+| `routing.normalized` | 6 | Same as `routing.raw` | Same as `routing.raw` |
+| `routing.dlq` | 1 | `retention.bytes` 64 MiB, `retention.ms` 7 days, `segment.bytes` 16 MiB | `retention.ms` 7 days; alert on any growth |
 
-Six partitions comfortably exceed today's rate (2,500–4,500 msg/s, one producer) and allow up to six normalizer instances. At a size cap Kafka deletes the oldest segment; producers are never blocked. Usage can briefly exceed a cap by up to one segment per partition because deletion runs periodically (every 60 s locally) and removes whole segments.
+Six partitions comfortably exceed today's rate (2,500–4,500 raw messages/s, about 2.3 prefixes each, so roughly 10,000 normalized events/s) and allow up to six instances of each consumer. At a size cap Kafka deletes the oldest segment; producers are never blocked. Usage can briefly exceed a cap by up to one segment per partition because deletion runs periodically (every 60 s locally) and removes whole segments.
 
 ## Why these keys
 
@@ -47,15 +49,20 @@ Six partitions comfortably exceed today's rate (2,500–4,500 msg/s, one produce
 
 Re-keying between stages is safe because each normalizer instance processes one peer's messages sequentially, so per-(peer, prefix) order is preserved into `routing.normalized`.
 
+**Prefixes are keyed in canonical form.** RIS Live sometimes writes the same prefix differently (for example uncompressed IPv6, `2001:db8:0:0:0:0:0:0/32` instead of `2001:db8::/32`; about 8% of prefixes in a 200,000-message sample). The normalizer rewrites every prefix canonically before using it as the key; otherwise one prefix would be spread across partitions and detector instances.
+
+**Peer session changes are broadcast.** When a peer's BGP session goes down, all routes learned from it disappear at once — which must not be mistaken for a disruption. Each detector instance owns only some prefixes, so the normalizer writes every peer up/down event to **every partition** of `routing.normalized`. Each detector instance then sees it in order with that peer's route changes on its own partitions.
+
 ## Record headers
 
 | Header | Set by | Meaning |
 |---|---|---|
 | `source` | ingestor | `rislive` or `mrt` (replay) |
 | `received_at` | ingestor | When the platform received the message (RFC 3339, UTC) |
-| `schema` | every producer | Message type and version: `rislive.message.v1` on `routing.raw`, e.g. `routing.v1.RouteUpdate` downstream |
-| `traceparent` | every producer | W3C trace context for OpenTelemetry |
+| `schema` | every producer | Message type and version: `rislive.message.v1` on `routing.raw`, `routing.v1.RoutingEvent` on `routing.normalized` |
+| `traceparent` | every producer (Step 8) | W3C trace context for OpenTelemetry |
 | `error`, `failed_stage` | DLQ producers | Why and where processing failed |
+| `source_topic`, `source_partition`, `source_offset` | DLQ producers | Where the original record can be found again |
 
 ## Event envelope
 
@@ -63,7 +70,7 @@ Every Protobuf message on `routing.normalized` and later topics carries:
 
 | Field | Meaning |
 |---|---|
-| `event_id` | Deterministic ID (derived from source reference) so duplicates can be detected |
+| `event_id` | Deterministic ID — a hash of source, collector, peer, event time, action, prefix and AS path — so re-delivered or replayed copies of the same observation share it and duplicates can be detected |
 | `source` | `rislive` or `mrt` |
 | `collector`, `peer`, `peer_asn` | Which observation point reported it |
 | `event_time` | When the BGP message was observed by the collector |
@@ -74,6 +81,22 @@ The Kafka key is part of the topic contract above and is not duplicated in the p
 
 ## Delivery semantics
 
-- **At-least-once.** Consumers commit offsets only after their output is durably produced or stored.
+- **At-least-once.** Consumers process each poll as a batch: partitions in parallel, then wait until all output is acknowledged by Kafka, then commit the batch's offsets. A crash between output and commit causes re-processing, never loss. Rebalances are blocked while a batch is in progress, so partitions cannot move mid-batch.
 - **Idempotent consumers.** Duplicate records (same `event_id`) have no additional effect.
 - **Poison messages** go to `routing.dlq` with error headers instead of blocking a partition.
+- **Restarts lose nothing.** Each consumer group stores its position (offset) in Kafka. A restarted or redeployed pod continues from the last committed offset; messages that arrived meanwhile wait in Kafka. At most a few records are processed twice, which idempotent consumers absorb.
+
+## Changing a contract safely
+
+Messages are Protobuf, where each field is identified on the wire by its **number**, not its name. Old messages stay in Kafka (up to 24 hours), pods are replaced gradually during a rollout, and a rollout can be rolled back — so for a while, old and new versions of producers, consumers and data coexist. These rules keep every combination correct:
+
+| Rule | Why |
+|---|---|
+| **Add fields with a new number** | Old consumers skip unknown fields; new consumers read them. Nothing breaks |
+| **Never reuse a number; reserve removed ones** (`reserved 10; reserved "origin_country";`) | A reused number would make old messages and old pods be read with the new meaning — silently wrong data. The compiler then refuses reuse |
+| **Never change a field's number or type** | Same reason; a breaking change needs a new package version (`routing.v2`) |
+| **Treat every field as optional** | An absent field reads as its zero value (`""`, `0`); code treats that as "unknown", never as an error |
+| **Deploy consumers before producers** | By the time a producer writes a new field, every consumer understands it, so no message is read by a consumer that ignores it ("expand, then contract") |
+| **Replay only when past data must be re-processed** | Normal deployments need no replay (offsets). Replay deliberately — reset the consumer group's offset (data up to 24 hours old) or replay RIPE's MRT archives (older) — only to apply new logic to data that arrived before the change, and only for the affected period |
+
+`buf lint` and `buf breaking` run in CI and block changes that violate the compatibility rules.

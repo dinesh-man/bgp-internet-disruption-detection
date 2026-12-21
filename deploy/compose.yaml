@@ -91,8 +91,11 @@ services:
           /opt/kafka/bin/kafka-configs.sh --bootstrap-server kafka:9092 --alter \
             --entity-type topics --entity-name "$$1" --add-config "$$3"
         }
-        # routing.raw: 6 partitions x 256 MiB = ~1.5 GiB maximum, 6 hours, 64 MiB segments
+        # routing.raw, routing.normalized: 6 partitions x 256 MiB = ~1.5 GiB maximum each, 6 hours, 64 MiB segments
         create routing.raw 6 retention.bytes=268435456,retention.ms=21600000,segment.bytes=67108864
+        create routing.normalized 6 retention.bytes=268435456,retention.ms=21600000,segment.bytes=67108864
+        # routing.dlq: 1 partition, 64 MiB maximum, 7 days, 16 MiB segments
+        create routing.dlq 1 retention.bytes=67108864,retention.ms=604800000,segment.bytes=16777216
 
   # PostgreSQL 18. Local-only passwords below can be overridden in deploy/.env.
   # Inside the compose network: postgres:5432. From the host: localhost:5433.
@@ -158,6 +161,7 @@ services:
     environment:
       POSTGRES_URL: postgres://refdata:${REFDATA_DB_PASSWORD:-refdata-local-only}@postgres:5432/bgp?sslmode=disable
       LOG_LEVEL: info
+      GOMEMLIMIT: 320MiB       # Go GC target, below the 384M container limit
 
   ingestor:
     <<: *go-service
@@ -172,8 +176,34 @@ services:
     environment:
       KAFKA_BROKERS: kafka:9092
       LOG_LEVEL: info
+      GOMEMLIMIT: 320MiB       # Go GC target, below the 384M container limit
     ports:
       - "8081:8080"            # health and metrics: http://localhost:8081/metrics
+
+  normalizer:
+    <<: *go-service
+    build:
+      <<: *go-build
+      args:
+        SERVICE: normalizer
+    image: bgp-disruption/normalizer:local
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BROKERS: kafka:9092
+      POSTGRES_URL: postgres://normalizer:${NORMALIZER_DB_PASSWORD:-normalizer-local-only}@postgres:5432/bgp?sslmode=disable
+      LOG_LEVEL: info
+      GOMEMLIMIT: 440MiB       # Go GC target, below the 512M container limit
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M         # holds reference data (~460k entries) plus Kafka buffers
+    ports:
+      - "8082:8080"            # health and metrics: http://localhost:8082/metrics
 
 volumes:
   go-mod-cache:

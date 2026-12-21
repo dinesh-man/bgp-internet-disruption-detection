@@ -124,7 +124,7 @@ Each program is built into its own container image and scales independently. Ser
 - [x] **Step 0** — Repository foundation, documentation, CI, containerised development
 - [x] **Step 1** — `ingestor`: RIS Live → Kafka, reconnects, backpressure, graceful shutdown, metrics, hardened container *(24-hour feed measurement pending)*
 - [x] **Step 2** — `refdata`: country of registration for ~337,000 address blocks and names for ~124,000 networks, validated and loaded atomically into PostgreSQL
-- [ ] **Step 3** — `normalizer`: canonical Protobuf records, dead-letter topic
+- [x] **Step 3** — `normalizer`: one enriched Protobuf event per prefix (origin network, registered country), canonical prefixes, peer-session events to every partition, dead-letter topic
 - [ ] **Step 4** — `detector`: snapshot bootstrap, routing state, detection rules, RPKI
 - [ ] **Step 5** — `correlator`: incidents, evidence, reproducible reports
 - [ ] **Step 6** — Historical replay and validation (e.g. the October 2021 Facebook outage) — *pipeline complete*
@@ -165,7 +165,7 @@ make dev-shell         # open a shell inside the dev container
 make help              # list all targets
 ```
 
-Any Go target can be run from the host as `make dev-<target>` (for example `make dev-test`). The ingestor's health and metrics are at <http://localhost:8081/readyz> and <http://localhost:8081/metrics>. PostgreSQL is reachable from the host on `localhost:5433` (database `bgp`); local passwords are development-only defaults in [deploy/compose.yaml](deploy/compose.yaml) and can be overridden in `deploy/.env`.
+Any Go target can be run from the host as `make dev-<target>` (for example `make dev-test`). Health and metrics: ingestor at <http://localhost:8081/metrics>, normalizer at <http://localhost:8082/metrics> (and `/readyz` on each). After changing a `.proto` file, run `make dev-generate` and commit the generated code. PostgreSQL is reachable from the host on `localhost:5433` (database `bgp`); local passwords are development-only defaults in [deploy/compose.yaml](deploy/compose.yaml) and can be overridden in `deploy/.env`.
 
 ### Live feed and disk usage
 

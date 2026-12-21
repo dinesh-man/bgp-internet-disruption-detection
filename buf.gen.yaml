@@ -1,0 +1,6 @@
+version: v2
+plugins:
+  # Google's official Go code generator; the generated files sit next to the .proto files.
+  - local: protoc-gen-go
+    out: proto
+    opt: paths=source_relative
