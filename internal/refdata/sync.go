@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/netip"
 	"regexp"
 	"strings"
@@ -58,10 +59,13 @@ type Dataset struct {
 
 // SourceVersion records which version of a source a load used.
 type SourceVersion struct {
-	Name     string
-	Version  string // registry serial or Last-Modified header
-	Checksum string // MD5 of the downloaded file
-	Rows     int
+	Name string
+	// Version is the source's own identifier, verbatim: the registry file's
+	// serial, or the Last-Modified header for files without one.
+	Version     string
+	PublishedAt time.Time // the server's Last-Modified time; zero if not sent
+	Checksum    string    // MD5 of the downloaded file
+	Rows        int
 }
 
 // Counts are the current row counts in the store.
@@ -72,6 +76,8 @@ type Counts struct {
 // Store persists datasets.
 type Store interface {
 	Counts(ctx context.Context) (Counts, error)
+	// LatestChecksums returns, per source, the checksum recorded by the latest load.
+	LatestChecksums(ctx context.Context) (map[string]string, error)
 	Replace(ctx context.Context, ds Dataset) error
 }
 
@@ -124,6 +130,16 @@ func (s *Syncer) Run(ctx context.Context) error {
 		return fmt.Errorf("refdata: download: %w", err)
 	}
 
+	unchanged, err := s.unchanged(ctx, results)
+	if err != nil {
+		return err
+	}
+	if unchanged {
+		s.log.Info("reference data unchanged since the last load; nothing to do",
+			"duration", time.Since(started).Round(time.Millisecond).String())
+		return nil
+	}
+
 	ds := merge(results)
 	if dup := countPrefixes(results) - len(ds.Blocks); dup > 0 {
 		s.log.Info("dropped duplicate prefixes listed by more than one registry", "count", dup)
@@ -143,6 +159,22 @@ func (s *Syncer) Run(ctx context.Context) error {
 		"address_blocks", len(ds.Blocks), "networks", len(ds.Networks),
 		"duration", time.Since(started).Round(time.Millisecond).String())
 	return nil
+}
+
+// unchanged reports whether every source's file is identical (same checksum) to
+// the one used by the latest load. Skipping such loads avoids rewriting the tables
+// and makes consumers reload reference data only when it actually changed.
+func (s *Syncer) unchanged(ctx context.Context, results []sourceResult) (bool, error) {
+	latest, err := s.store.LatestChecksums(ctx)
+	if err != nil {
+		return false, fmt.Errorf("refdata: latest checksums: %w", err)
+	}
+	for _, r := range results {
+		if latest[r.version.Name] != r.version.Checksum {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 type sourceResult struct {
@@ -191,6 +223,9 @@ func (s *Syncer) download(ctx context.Context, src source) (sourceResult, error)
 	res.version.Rows = len(res.blocks) + len(res.networks)
 	if res.version.Version == "" {
 		res.version.Version = lastModified
+	}
+	if t, err := http.ParseTime(lastModified); err == nil {
+		res.version.PublishedAt = t.UTC()
 	}
 	return res, nil
 }

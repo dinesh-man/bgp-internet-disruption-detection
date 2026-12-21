@@ -29,6 +29,22 @@ func (s *PostgresStore) Counts(ctx context.Context) (Counts, error) {
 	return c, err
 }
 
+// LatestChecksums implements Store.
+func (s *PostgresStore) LatestChecksums(ctx context.Context) (map[string]string, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT DISTINCT ON (source) source, checksum FROM refdata.load_runs ORDER BY source, id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	var source, checksum string
+	_, err = pgx.ForEachRow(rows, []any{&source, &checksum}, func() error {
+		out[source] = checksum
+		return nil
+	})
+	return out, err
+}
+
 // Replace implements Store. Everything happens in one transaction: readers keep
 // seeing the previous data until the commit and never see a partial load. DELETE
 // is used instead of TRUNCATE so readers are never blocked by a table lock.
@@ -75,8 +91,12 @@ func (s *PostgresStore) Replace(ctx context.Context, ds Dataset) error {
 
 	batch := &pgx.Batch{}
 	for _, v := range ds.Sources {
-		batch.Queue(`INSERT INTO refdata.load_runs (source, version, checksum, rows) VALUES ($1, $2, $3, $4)`,
-			v.Name, v.Version, v.Checksum, v.Rows)
+		var published any
+		if !v.PublishedAt.IsZero() {
+			published = v.PublishedAt
+		}
+		batch.Queue(`INSERT INTO refdata.load_runs (source, source_version, published_at, checksum, rows) VALUES ($1, $2, $3, $4, $5)`,
+			v.Name, v.Version, published, v.Checksum, v.Rows)
 	}
 	if err := tx.SendBatch(ctx, batch).Close(); err != nil {
 		return fmt.Errorf("record load runs: %w", err)

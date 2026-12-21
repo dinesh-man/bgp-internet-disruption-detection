@@ -39,12 +39,19 @@ func TestNormalizePipeline(t *testing.T) {
 		INSERT INTO refdata.address_blocks (prefix, country, registry, status) VALUES
 			('203.0.112.0/22', 'IN', 'apnic', 'allocated'), ('2001:db8::/32', 'AU', 'apnic', 'allocated');
 		INSERT INTO refdata.networks (asn, name, org, country) VALUES (64500, 'EXAMPLE-NET', 'Example', 'IN');
-		INSERT INTO refdata.load_runs (source, version, checksum, rows) VALUES ('test', '1', 'x', 3);`); err != nil {
+		INSERT INTO refdata.load_runs (source, source_version, checksum, rows) VALUES ('test', '1', 'x', 3);`); err != nil {
 		t.Fatalf("seed reference data: %v", err)
 	}
 	store := NewRefdataStore(connect(ctx, t, "POSTGRES_TEST_READER_URL"), time.Hour, metrics, log)
 	if err := store.reloadIfNewer(ctx); err != nil || store.Current() == nil {
 		t.Fatalf("load reference data: %v", err)
+	}
+	// After the database is recreated, load_runs ids start again from 1; a lower
+	// version must still be picked up.
+	loaded := store.Current().Version
+	store.current.Store(&Refdata{Version: loaded + 1000, blocks: newPrefixTable[string]()})
+	if err := store.reloadIfNewer(ctx); err != nil || store.Current().Version != loaded {
+		t.Fatalf("reload after reset: version %d, err %v; want %d", store.Current().Version, err, loaded)
 	}
 
 	brokers := strings.Split(envOr("KAFKA_BROKERS", "kafka:9092"), ",")

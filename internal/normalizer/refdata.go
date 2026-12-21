@@ -116,7 +116,9 @@ func (s *RefdataStore) reloadIfNewer(ctx context.Context) error {
 		s.log.Info("waiting for the refdata job to load reference data")
 		return nil
 	}
-	if cur := s.Current(); cur != nil && cur.Version >= version {
+	// Any difference means new data — including a lower id after the database was
+	// recreated.
+	if cur := s.Current(); cur != nil && cur.Version == version {
 		return nil
 	}
 
@@ -132,7 +134,7 @@ func (s *RefdataStore) reloadIfNewer(ctx context.Context) error {
 	s.metrics.RefdataLoaded.Set(float64(r.LoadedAt.Unix()))
 	s.metrics.RefdataEntries.WithLabelValues("address_blocks").Set(float64(r.blocks.len()))
 	s.metrics.RefdataEntries.WithLabelValues("networks").Set(float64(len(r.networks)))
-	s.log.Info("reference data loaded", "version", version,
+	s.log.Info("reference data loaded", "refdata_version", version,
 		"address_blocks", r.blocks.len(), "networks", len(r.networks),
 		"duration", time.Since(started).Round(time.Millisecond).String())
 	return nil

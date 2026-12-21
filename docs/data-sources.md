@@ -96,7 +96,17 @@ RIPE also stores everything its collectors hear as compressed files in MRT forma
 
 ### How a load works
 
-All six files are downloaded and validated first; only then is the stored data replaced, in a single database transaction. If any file fails to download, fails its checksum or count checks, or would shrink a table below 90% of its current size, nothing is changed and the job exits with an error so the scheduler retries. Readers keep seeing the previous data until the new data is committed. Each load records the version, checksum and row count of every source in `refdata.load_runs`, so every report can be traced to the exact reference data it used.
+All six files are downloaded and validated first; only then is the stored data replaced, in a single database transaction. If any file fails to download, fails its checksum or count checks, or would shrink a table below 90% of its current size, nothing is changed and the job exits with an error so the scheduler retries. Readers keep seeing the previous data until the new data is committed. If every file is identical to the one used by the latest load (same checksum), the job changes nothing and records no new run, so consumers only reload reference data when it actually changed.
+
+Each load records, per source, in `refdata.load_runs`:
+
+| Column | Meaning |
+|---|---|
+| `source_version` | The source's own version identifier, stored verbatim — formats differ: RIPE NCC uses Unix seconds, ARIN Unix milliseconds, APNIC/LACNIC/AFRINIC a `YYYYMMDD` date, and `asn.txt` (which has no serial) its HTTP `Last-Modified` date |
+| `published_at` | When the source published the file (HTTP `Last-Modified`), in UTC — the uniform column to query and compare |
+| `checksum`, `rows` | MD5 of the downloaded file and the rows loaded from it |
+
+Every report can therefore be traced to the exact reference data it used.
 
 A typical load takes about 15 seconds and stores roughly 337,000 address blocks (265,000 IPv4 and 71,000 IPv6) and 124,000 networks.
 

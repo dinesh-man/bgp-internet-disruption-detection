@@ -41,10 +41,13 @@ func (f *fakeFetcher) Fetch(_ context.Context, url string, consume func(io.Reade
 
 type fakeStore struct {
 	counts   Counts
+	latest   map[string]string
 	replaced *Dataset
 }
 
 func (s *fakeStore) Counts(context.Context) (Counts, error) { return s.counts, nil }
+
+func (s *fakeStore) LatestChecksums(context.Context) (map[string]string, error) { return s.latest, nil }
 
 func (s *fakeStore) Replace(_ context.Context, ds Dataset) error {
 	s.replaced = &ds
@@ -103,14 +106,38 @@ func TestSyncerLoadsAllSources(t *testing.T) {
 	if len(ds.Blocks) != 4 || len(ds.Networks) != 2 {
 		t.Errorf("got %d blocks and %d networks, want 4 and 2", len(ds.Blocks), len(ds.Networks))
 	}
+	published := time.Date(2026, 12, 20, 10, 49, 1, 0, time.UTC)
 	want := []SourceVersion{
-		{Name: "apnic", Version: "20261220", Checksum: md5Hex(fetcher.files["https://rir.test/delegated"]), Rows: 4},
-		{Name: "asnames", Version: "Sun, 20 Dec 2026 10:49:01 GMT", Checksum: md5Hex(fetcher.files["https://ripe.test/asn.txt"]), Rows: 2},
+		{Name: "apnic", Version: "20261220", PublishedAt: published, Checksum: md5Hex(fetcher.files["https://rir.test/delegated"]), Rows: 4},
+		{Name: "asnames", Version: "Sun, 20 Dec 2026 10:49:01 GMT", PublishedAt: published, Checksum: md5Hex(fetcher.files["https://ripe.test/asn.txt"]), Rows: 2},
 	}
 	for i := range want {
 		if ds.Sources[i] != want[i] {
 			t.Errorf("source %d = %+v, want %+v", i, ds.Sources[i], want[i])
 		}
+	}
+}
+
+func TestSyncerSkipsUnchangedData(t *testing.T) {
+	s, fetcher, store := newTestSyncer(t)
+	store.latest = map[string]string{
+		"apnic":   md5Hex(fetcher.files["https://rir.test/delegated"]),
+		"asnames": md5Hex(fetcher.files["https://ripe.test/asn.txt"]),
+	}
+	if err := s.Run(context.Background()); err != nil {
+		t.Fatalf("Run() error: %v", err)
+	}
+	if store.replaced != nil {
+		t.Fatal("store was rewritten although no source changed")
+	}
+
+	// A change in any one source triggers a full load.
+	store.latest["asnames"] = md5Hex("yesterday's file")
+	if err := s.Run(context.Background()); err != nil {
+		t.Fatalf("Run() error: %v", err)
+	}
+	if store.replaced == nil {
+		t.Fatal("store was not updated although a source changed")
 	}
 }
 

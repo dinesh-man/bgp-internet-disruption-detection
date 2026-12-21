@@ -42,10 +42,26 @@ func TestPostgresStore(t *testing.T) {
 	second := Dataset{
 		Blocks:   []AddressBlock{{Prefix: netip.MustParsePrefix("198.51.100.0/24"), Country: "US", Registry: "arin", Status: "allocated"}},
 		Networks: []Network{{ASN: 15169, Name: "GOOGLE", Org: "Google LLC", Country: "US"}},
-		Sources:  []SourceVersion{{Name: "arin", Version: "2", Checksum: "y", Rows: 1}},
+		Sources: []SourceVersion{{Name: "arin", Version: "2", Checksum: "y", Rows: 1,
+			PublishedAt: time.Date(2026, 12, 21, 14, 0, 27, 0, time.UTC)}},
 	}
 	if err := store.Replace(ctx, second); err != nil {
 		t.Fatalf("second Replace() error: %v", err)
+	}
+
+	latest, err := store.LatestChecksums(ctx)
+	if err != nil {
+		t.Fatalf("LatestChecksums() error: %v", err)
+	}
+	if latest["apnic"] != "x" || latest["arin"] != "y" {
+		t.Errorf("LatestChecksums() = %v, want apnic=x arin=y", latest)
+	}
+	var published *time.Time
+	if err := pool.QueryRow(ctx, `SELECT published_at FROM refdata.load_runs WHERE source = 'arin' ORDER BY id DESC LIMIT 1`).Scan(&published); err != nil {
+		t.Fatal(err)
+	}
+	if published == nil || !published.Equal(second.Sources[0].PublishedAt) {
+		t.Errorf("published_at = %v, want %v", published, second.Sources[0].PublishedAt)
 	}
 	counts, err := store.Counts(ctx)
 	if err != nil {
