@@ -65,6 +65,12 @@ func Duration(s string) (time.Duration, error) { return time.ParseDuration(s) }
 // Int parses a base-10 integer.
 func Int(s string) (int, error) { return strconv.Atoi(s) }
 
+// Int64 parses a base-10 64-bit integer.
+func Int64(s string) (int64, error) { return strconv.ParseInt(s, 10, 64) }
+
+// Float parses a floating-point number.
+func Float(s string) (float64, error) { return strconv.ParseFloat(s, 64) }
+
 // List splits a comma-separated value, trimming spaces and dropping empty items.
 func List(s string) ([]string, error) {
 	var out []string

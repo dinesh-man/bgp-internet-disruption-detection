@@ -118,7 +118,7 @@ Third-party containers: Kafka (KRaft mode), PostgreSQL, MongoDB, Routinator.
 - **normalizer is separate** — parsing, splitting and enrichment scale independently without ever slowing the ingestor.
 - **detector holds large in-memory state** — routing state for every prefix, partitioned by prefix; it has no database.
 - **correlator is the only writer of incidents and evidence** — if a database is slow, only the correlator waits; detection keeps running.
-- **refdata is a batch job** — reference data changes daily, so it is not a long-running service.
+- **refdata is a batch job** — reference data changes daily, so it is not a long-running service. It downloads all sources in parallel, validates everything, then replaces the data in one transaction; any failure leaves the previous data untouched ([data-sources.md](data-sources.md#how-a-load-works)).
 
 ## 4. Key design problems
 
@@ -135,11 +135,13 @@ Third-party containers: Kafka (KRaft mode), PostgreSQL, MongoDB, Routinator.
 
 ## 5. Data ownership
 
-One PostgreSQL server and one MongoDB server, with **one schema per owner** and **exactly one writer per schema**. Readers use read-only database roles. Migrations live with the owning component (`internal/<owner>/migrations/`).
+One PostgreSQL server and one MongoDB server, with **one schema per owner** and **exactly one writer per schema**. Readers use read-only database roles.
+
+**Schema changes are a deployment step, not part of any service.** All PostgreSQL schemas, tables and grants live in one numbered sequence in [`migrations/`](../migrations/) and are applied by the one-shot `migrate` job (the goose CLI in a small image built from the same Dockerfile) before services start — a Helm pre-install/pre-upgrade Job in production. goose records the last applied version in `goose_db_version`: a new database gets every file, an existing one only the files numbered higher than its current version. Only the `migrator` login owns the database and may change the schema; service logins can read and write rows but cannot create, alter or drop anything. Logins and passwords are created once when the database is initialised ([deploy/postgres-init.sh](../deploy/postgres-init.sh) locally).
 
 | Data | Store | Owner (only writer) | Read-only readers |
 |---|---|---|---|
-| Reference data (country, network names) | Postgres `refdata` | refdata | normalizer |
+| Reference data: `address_blocks`, `networks`, `load_runs` | Postgres `refdata` | refdata (login `refdata`) | normalizer (login `normalizer`, role `refdata_reader`) |
 | Incidents, timelines | Postgres `incidents` | correlator | api, notifier |
 | Evidence documents | MongoDB `evidence` | correlator | api |
 | Users, roles, watchlists | Postgres `api` | api | notifier |
@@ -174,12 +176,13 @@ internal/platform/postgres/ } dependencies that not every component needs
 internal/platform/mongo/    }
 internal/platform/mrt/      }
 proto/<name>/v1/            Kafka message contracts and generated Go code
+migrations/                 PostgreSQL schema changes for the whole platform, one numbered sequence
 e2e/                        cross-component end-to-end and replay tests
 deploy/                     Dockerfile, compose.yaml, Helm chart
 docs/                       this documentation
 ```
 
-Subfolders inside a component exist only for `migrations/` (embedded SQL) and `testdata/` (fixtures).
+Subfolders inside a component exist only for `testdata/` (fixtures).
 
 ## 8. Testing
 
@@ -187,13 +190,14 @@ Subfolders inside a component exist only for `migrations/` (embedded SQL) and `t
 |---|---|---|
 | Unit, fuzz, benchmark | `*_test.go` next to the code | `make test` |
 | Fixtures | `<package>/testdata/` | — |
-| Integration (against the compose Kafka, PostgreSQL and MongoDB) | `<package>/integration_test.go`, build tag `integration` | `make up`, then `make dev-test-integration` |
+| Integration (against the compose Kafka, PostgreSQL and MongoDB) | `<package>/integration_test.go`, build tag `integration` | `make up`, then `make dev-test-integration` (migrates the `bgp_test` database first) |
 | End-to-end and historical replay | `e2e/` | added with the replay step |
 
 Large MRT archives are never committed; tests record their source URLs and checksums.
 
 ## 9. Development and deployment
 
-- **Development:** fully containerised — a dev container with the pinned Go toolchain, golangci-lint and buf, plus infrastructure containers, all in [deploy/compose.yaml](../deploy/compose.yaml) ([ADR-0004](adr/0004-containerised-development.md)).
-- **Images:** one multi-stage [Dockerfile](../deploy/Dockerfile); each program becomes its own small runtime image.
+- **Development:** fully containerised — a dev container with the pinned Go toolchain, golangci-lint, buf, govulncheck and goose, plus infrastructure containers, all in [deploy/compose.yaml](../deploy/compose.yaml) ([ADR-0004](adr/0004-containerised-development.md)).
+- **Images:** one multi-stage [Dockerfile](../deploy/Dockerfile); each program becomes its own small runtime image, and the `migrate` target packages the goose CLI with `migrations/`.
+- **Start-up order:** PostgreSQL → `migrate` → services that use the database; Kafka → `kafka-init` (topics) → services that use Kafka.
 - **Kubernetes (Step 8):** one Helm chart with a template per component; KEDA scales consumers on Kafka consumer lag.

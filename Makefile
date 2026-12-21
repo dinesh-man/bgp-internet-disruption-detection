@@ -1,10 +1,10 @@
 COMPOSE  := docker compose -f deploy/compose.yaml
-SERVICES := ingestor
+SERVICES := ingestor refdata
 VERSION  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
 
 .DEFAULT_GOAL := help
 .PHONY: help build test test-race test-integration vet fmt fmt-check lint vuln tidy check \
-	up down logs image dev-up dev-shell dev-down
+	up down logs migrate migrate-status refdata image dev-up dev-shell dev-down
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_%-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "} {printf "  %-18s %s\n", $$1, $$2}'
@@ -20,7 +20,8 @@ test: ## Run unit tests
 test-race: ## Run unit tests with the race detector
 	go test -race ./...
 
-test-integration: ## Run integration tests against the compose infrastructure (make up first)
+test-integration: ## Migrate the test database, then run integration tests (make up first)
+	goose -dir migrations postgres "$$POSTGRES_TEST_MIGRATOR_URL" up
 	go test -race -count=1 -tags integration ./...
 
 vet: ## Run go vet
@@ -45,8 +46,8 @@ check: fmt-check vet lint vuln test-race build ## Everything CI runs
 
 # ---- Host targets: local stack, images and dev container ----
 
-up: ## Build and start the local stack (Kafka, topic setup, pipeline services)
-	$(COMPOSE) up -d --build kafka kafka-init $(SERVICES)
+up: ## Build and start the local stack (Kafka, PostgreSQL, topic setup, migrations, pipeline services)
+	$(COMPOSE) up -d --build kafka kafka-init postgres migrate $(SERVICES)
 
 down: ## Stop all containers (volumes are kept)
 	$(COMPOSE) down
@@ -54,9 +55,18 @@ down: ## Stop all containers (volumes are kept)
 logs: ## Follow pipeline service logs
 	$(COMPOSE) logs -f $(SERVICES)
 
-image: ## Build a service's runtime image, e.g. make image SERVICE=ingestor
+migrate: ## Apply pending database migrations now
+	$(COMPOSE) run --rm --build migrate
+
+migrate-status: ## Show applied and pending database migrations
+	$(COMPOSE) run --rm migrate status
+
+refdata: ## Run the reference-data job now and show its output
+	$(COMPOSE) run --rm --build refdata
+
+image: ## Build an image, e.g. make image SERVICE=ingestor (SERVICE=migrate for migrations)
 	@test -n "$(SERVICE)" || (echo "usage: make image SERVICE=<name>" && exit 1)
-	docker build -f deploy/Dockerfile --target runtime \
+	docker build -f deploy/Dockerfile --target $(if $(filter migrate,$(SERVICE)),migrate,runtime) \
 		--build-arg SERVICE=$(SERVICE) --build-arg VERSION=$(VERSION) \
 		-t bgp-disruption/$(SERVICE):$(VERSION) .
 

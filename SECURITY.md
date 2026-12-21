@@ -26,11 +26,21 @@ In Kubernetes the same rules apply through the pod security context: `runAsNonRo
 
 | Control | Implementation |
 |---|---|
-| Untrusted input | External feeds are size-limited (1 MiB per RIS Live message), only required fields are parsed, parsers are fuzz-tested, malformed input is counted and skipped |
+| Untrusted input | External feeds are size-limited (1 MiB per RIS Live message, 128 MiB per downloaded file, 64 KiB per line), only required fields are parsed, parsers are fuzz-tested; malformed live messages are counted and skipped, malformed reference files are rejected as a whole |
+| Download integrity | Registry files are verified against the MD5 files the registries publish and against their own record-count summaries before use |
 | HTTP hardening | Read-header, read, write and idle timeouts; maximum header size |
 | Errors and logs | Errors are wrapped with context; no secrets or credentials in logs |
 | Configuration | Environment variables only; no secrets in the repository |
 | Static analysis | `gosec` and other linters via golangci-lint |
+
+### Databases
+
+| Control | Implementation |
+|---|---|
+| Least privilege | One login per service, plus a separate `migrator` login that alone owns the database and applies schema changes (as a deployment step, not at service start-up). Service logins can only read and write rows: `refdata` may select, insert and delete in the `refdata` schema but cannot create, alter or drop tables; `normalizer` belongs to the read-only `refdata_reader` role. Services never use the superuser. Integration tests verify these denials |
+| No public access | `CONNECT` is revoked from `PUBLIC`; only the service roles may connect |
+| Credentials | Passwords come from environment variables (local development values are clearly marked and overridable; Kubernetes Secrets in production) and are never logged — connection errors omit the URL |
+| PostgreSQL container | Runs as the image's non-root `postgres` user with a read-only filesystem, all capabilities dropped and `no-new-privileges` |
 
 ### Supply chain
 
@@ -46,5 +56,5 @@ In Kubernetes the same rules apply through the pod security context: `runAsNonRo
 | Area | Control | When |
 |---|---|---|
 | Kafka | TLS, SASL authentication, per-service ACLs | Kubernetes deployment (Step 8) |
-| Databases | One database user per service, owning only its schema; read-only roles for readers | refdata and correlator steps |
+| Databases | Per-service logins for incidents and API data (reference data is already in place, see above) | correlator and API steps |
 | API | OAuth 2.0 / JWT, role-based access control, rate limiting | API step |

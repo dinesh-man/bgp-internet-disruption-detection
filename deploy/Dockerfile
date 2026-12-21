@@ -1,13 +1,24 @@
 # syntax=docker/dockerfile:1
 
-# One Dockerfile for every program in cmd/, used unchanged locally and in production.
+# One Dockerfile for every image, used unchanged locally and in production.
 #   docker build -f deploy/Dockerfile --target runtime --build-arg SERVICE=ingestor .
+#   docker build -f deploy/Dockerfile --target migrate .
 
 ARG GO_VERSION=1.27.5
+ARG DISTROLESS=gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 
 # ---- base: pinned Go toolchain -------------------------------------------------
 FROM golang:${GO_VERSION} AS base
 WORKDIR /src
+
+# ---- goose: database migration CLI, PostgreSQL driver only ---------------------
+FROM base AS goose
+ARG GOOSE_VERSION=v3.30.2
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOBIN=/out go install -trimpath -ldflags="-s -w" \
+      -tags="no_clickhouse no_libsql no_mssql no_mysql no_sqlite3 no_vertica no_ydb" \
+      github.com/pressly/goose/v3/cmd/goose@${GOOSE_VERSION}
 
 # ---- dev: toolchain plus project tooling; local development only, never shipped --
 FROM base AS dev
@@ -20,6 +31,7 @@ RUN go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI
  && go install google.golang.org/protobuf/cmd/protoc-gen-go@${PROTOC_GEN_GO_VERSION} \
  && go install golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION} \
  && rm -rf /root/.cache/go-build /go/pkg/mod
+COPY --from=goose /out/goose /go/bin/goose
 WORKDIR /workspace
 
 # ---- build: static binary for one program --------------------------------------
@@ -35,8 +47,25 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
       -o /out/app ./cmd/${SERVICE}
 
-# ---- runtime: distroless, no shell, non-root -----------------------------------
-FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS runtime
+# ---- migrate: applies pending migrations/ on every deployment, then exits -------
+# On a new database goose applies every file; afterwards only files numbered
+# higher than the last applied version (tracked in goose_db_version).
+FROM ${DISTROLESS} AS migrate
+ARG VERSION=dev
+LABEL org.opencontainers.image.source="https://github.com/dinesh-man/bgp-internet-disruption-detection" \
+      org.opencontainers.image.title="migrate" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.licenses="Apache-2.0"
+COPY --from=goose /out/goose /goose
+COPY migrations /migrations
+ENV GOOSE_DRIVER=postgres \
+    GOOSE_MIGRATION_DIR=/migrations
+USER 65532:65532
+ENTRYPOINT ["/goose"]
+CMD ["up"]
+
+# ---- runtime: one program in distroless, no shell, non-root ---------------------
+FROM ${DISTROLESS} AS runtime
 ARG SERVICE
 ARG VERSION=dev
 LABEL org.opencontainers.image.source="https://github.com/dinesh-man/bgp-internet-disruption-detection" \

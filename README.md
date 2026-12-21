@@ -123,7 +123,7 @@ Each program is built into its own container image and scales independently. Ser
 
 - [x] **Step 0** — Repository foundation, documentation, CI, containerised development
 - [x] **Step 1** — `ingestor`: RIS Live → Kafka, reconnects, backpressure, graceful shutdown, metrics, hardened container *(24-hour feed measurement pending)*
-- [ ] **Step 2** — `refdata`: country and network-name reference data
+- [x] **Step 2** — `refdata`: country of registration for ~337,000 address blocks and names for ~124,000 networks, validated and loaded atomically into PostgreSQL
 - [ ] **Step 3** — `normalizer`: canonical Protobuf records, dead-letter topic
 - [ ] **Step 4** — `detector`: snapshot bootstrap, routing state, detection rules, RPKI
 - [ ] **Step 5** — `correlator`: incidents, evidence, reproducible reports
@@ -139,6 +139,7 @@ internal/<component>/       that component's logic — same name as in cmd/
 internal/domain/            shared domain types
 internal/platform/          shared plumbing (config, lifecycle, telemetry, Kafka, databases)
 proto/                      versioned Kafka message contracts
+migrations/                 PostgreSQL schema changes, one numbered sequence for the whole platform
 e2e/                        end-to-end pipeline tests
 deploy/                     Dockerfile, compose stack, Helm chart
 docs/                       concepts, data sources, architecture, ADRs, measurements
@@ -152,8 +153,11 @@ Everything runs in containers; the only host requirements are **Docker** and **g
 
 ```bash
 make dev-up            # build and start the dev container
-make up                # build and start the stack: Kafka, topic setup, pipeline services
+make up                # build and start the stack: Kafka, PostgreSQL, topics, migrations, pipeline services
 make logs              # follow pipeline service logs
+make migrate           # apply pending database migrations (also runs on make up)
+make migrate-status    # show applied and pending migrations
+make refdata           # reload reference data now (also runs once on make up)
 make dev-check         # run what CI runs: gofmt, vet, lint, govulncheck, race tests, build
 make dev-test-integration   # integration tests against the running stack
 make image SERVICE=ingestor # build one service's production image
@@ -161,7 +165,7 @@ make dev-shell         # open a shell inside the dev container
 make help              # list all targets
 ```
 
-Any Go target can be run from the host as `make dev-<target>` (for example `make dev-test`). The ingestor's health and metrics are at <http://localhost:8081/readyz> and <http://localhost:8081/metrics>.
+Any Go target can be run from the host as `make dev-<target>` (for example `make dev-test`). The ingestor's health and metrics are at <http://localhost:8081/readyz> and <http://localhost:8081/metrics>. PostgreSQL is reachable from the host on `localhost:5433` (database `bgp`); local passwords are development-only defaults in [deploy/compose.yaml](deploy/compose.yaml) and can be overridden in `deploy/.env`.
 
 ### Live feed and disk usage
 

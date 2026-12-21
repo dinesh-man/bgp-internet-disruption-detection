@@ -1,0 +1,13 @@
+# Sample in the RIR statistics exchange format, modelled on APNIC's file.
+2.3|apnic|20261220|8|19830613|20261219|+1000
+apnic|*|asn|*|1|summary
+apnic|*|ipv4|*|4|summary
+apnic|*|ipv6|*|3|summary
+apnic|IN|asn|2697|1|20020801|allocated|A91853D3
+apnic|IN|ipv4|1.6.0.0|131072|20110331|allocated|A92C99E2
+apnic|IN|ipv4|203.0.112.0|768|20200101|assigned|A9000001
+apnic||ipv4|203.0.120.0|256||available|
+apnic|ZZ|ipv4|203.0.121.0|256||reserved|
+apnic|AU|ipv6|2001:db8::|32|00000000|allocated|A9000002
+apnic||ipv6|2001:db8:1::|48|20250703|assigned|A9000003
+apnic||ipv6|2001:db9::|32||available|

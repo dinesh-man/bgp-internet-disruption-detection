@@ -30,6 +30,10 @@ services:
     init: true
     environment:
       KAFKA_BROKERS: kafka:9092
+      # Integration tests use the separate bgp_test database (migrated by make test-integration).
+      POSTGRES_TEST_MIGRATOR_URL: postgres://migrator:${MIGRATOR_DB_PASSWORD:-migrator-local-only}@postgres:5432/bgp_test?sslmode=disable
+      POSTGRES_TEST_URL: postgres://refdata:${REFDATA_DB_PASSWORD:-refdata-local-only}@postgres:5432/bgp_test?sslmode=disable
+      POSTGRES_TEST_READER_URL: postgres://normalizer:${NORMALIZER_DB_PASSWORD:-normalizer-local-only}@postgres:5432/bgp_test?sslmode=disable
     volumes:
       - ..:/workspace
       - go-mod-cache:/go/pkg/mod
@@ -90,6 +94,71 @@ services:
         # routing.raw: 6 partitions x 256 MiB = ~1.5 GiB maximum, 6 hours, 64 MiB segments
         create routing.raw 6 retention.bytes=268435456,retention.ms=21600000,segment.bytes=67108864
 
+  # PostgreSQL 18. Local-only passwords below can be overridden in deploy/.env.
+  # Inside the compose network: postgres:5432. From the host: localhost:5433.
+  postgres:
+    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    user: "70:70"                # the image's non-root postgres user
+    read_only: true
+    tmpfs:
+      - /var/run/postgresql
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      POSTGRES_DB: bgp
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres-local-only}
+      MIGRATOR_DB_PASSWORD: ${MIGRATOR_DB_PASSWORD:-migrator-local-only}
+      REFDATA_DB_PASSWORD: ${REFDATA_DB_PASSWORD:-refdata-local-only}
+      NORMALIZER_DB_PASSWORD: ${NORMALIZER_DB_PASSWORD:-normalizer-local-only}
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./postgres-init.sh:/docker-entrypoint-initdb.d/10-roles.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d bgp"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+
+  # Applies pending migrations/ with the migrator login, then exits (a Helm
+  # pre-install/pre-upgrade Job in production). Services start only after it succeeds.
+  migrate:
+    <<: *go-service
+    restart: "no"
+    build:
+      <<: *go-build
+      target: migrate
+    image: bgp-disruption/migrate:local
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      GOOSE_DBSTRING: postgres://migrator:${MIGRATOR_DB_PASSWORD:-migrator-local-only}@postgres:5432/bgp?sslmode=disable
+
+  # Daily reference-data job (a Kubernetes CronJob in production): runs once and exits.
+  refdata:
+    <<: *go-service
+    restart: "no"
+    build:
+      <<: *go-build
+      args:
+        SERVICE: refdata
+    image: bgp-disruption/refdata:local
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      POSTGRES_URL: postgres://refdata:${REFDATA_DB_PASSWORD:-refdata-local-only}@postgres:5432/bgp?sslmode=disable
+      LOG_LEVEL: info
+
   ingestor:
     <<: *go-service
     build:
@@ -111,3 +180,4 @@ volumes:
   go-build-cache:
   golangci-cache:
   kafka-data:
+  postgres-data:
