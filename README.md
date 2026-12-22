@@ -125,9 +125,10 @@ Each program is built into its own container image and scales independently. Ser
 - [x] **Step 1** — `ingestor`: RIS Live → Kafka, reconnects, backpressure, graceful shutdown, metrics, hardened container *(24-hour feed measurement pending)*
 - [x] **Step 2** — `refdata`: country of registration for ~337,000 address blocks and names for ~124,000 networks, validated and loaded atomically into PostgreSQL
 - [x] **Step 3** — `normalizer`: one enriched Protobuf event per prefix (origin network, registered country), canonical prefixes, peer-session events to every partition, dead-letter topic
-- [ ] **Step 4** — `detector`: snapshot bootstrap, routing state, detection rules, RPKI
+- [x] **Step 4a** — `detector`: RIS snapshot bootstrap, per-prefix peer bitsets, peer up/down handling, visibility-loss anomalies, checkpoints in PostgreSQL
+- [ ] **Step 4b** — `detector`: origin changes and RPKI validation (Routinator)
 - [ ] **Step 5** — `correlator`: incidents, evidence, reproducible reports
-- [ ] **Step 6** — Historical replay and validation (e.g. the October 2021 Facebook outage) — *pipeline complete*
+- [ ] **Step 6** — Historical replay and validation (e.g. the October 2021 Facebook outage), including filling the detector's first-start gap from RIPE's 5-minute update files — *pipeline complete*
 - [ ] **Step 7** — `api` and `notifier`
 - [ ] **Step 8** — Kubernetes deployment: Helm, KEDA autoscaling on consumer lag, observability
 
@@ -165,7 +166,7 @@ make dev-shell         # open a shell inside the dev container
 make help              # list all targets
 ```
 
-Any Go target can be run from the host as `make dev-<target>` (for example `make dev-test`). Health and metrics: ingestor at <http://localhost:8081/metrics>, normalizer at <http://localhost:8082/metrics> (and `/readyz` on each). After changing a `.proto` file, run `make dev-generate` and commit the generated code. PostgreSQL is reachable from the host on `localhost:5433` (database `bgp`); local passwords are development-only defaults in [deploy/compose.yaml](deploy/compose.yaml) and can be overridden in `deploy/.env`.
+Any Go target can be run from the host as `make dev-<target>` (for example `make dev-test`). Health and metrics: ingestor at <http://localhost:8081/metrics>, normalizer at <http://localhost:8082/metrics>, detector at <http://localhost:8083/metrics> (and `/readyz` on each). The detector's first start downloads the RIS snapshots (~3.4 GB) into a cache volume and takes several minutes; later restarts resume from a checkpoint. After changing a `.proto` file, run `make dev-generate` and commit the generated code. PostgreSQL is reachable from the host on `localhost:5433` (database `bgp`); local passwords are development-only defaults in [deploy/compose.yaml](deploy/compose.yaml) and can be overridden in `deploy/.env`.
 
 ### Live feed and disk usage
 

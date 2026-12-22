@@ -1,0 +1,38 @@
+#!/bin/sh
+# Creates the database logins and databases, and keeps their passwords in sync with
+# the environment. Idempotent: it runs as the one-shot db-logins service on every
+# `make up`, before migrations, so adding a login never requires recreating the
+# database. Schemas, tables and grants come from migrations/ (the migrate job).
+# In production, logins are provisioned by the infrastructure instead.
+#
+#   migrator         owns the databases and applies migrations (the only role with DDL rights)
+#   refdata          refdata job: reads and writes rows in schema "refdata"
+#   refdata_reader   group role with read-only access to "refdata"
+#   normalizer       normalizer: member of refdata_reader
+#   detector         detector: reads and writes its checkpoints in schema "detector"
+#
+# bgp_test mirrors bgp so integration tests never touch local data.
+# Connection settings come from PGHOST, PGUSER, PGPASSWORD and PGDATABASE.
+set -eu
+
+psql -v ON_ERROR_STOP=1 \
+  -v migrator_pw="$MIGRATOR_DB_PASSWORD" \
+  -v refdata_pw="$REFDATA_DB_PASSWORD" \
+  -v normalizer_pw="$NORMALIZER_DB_PASSWORD" \
+  -v detector_pw="$DETECTOR_DB_PASSWORD" <<'SQL'
+SELECT format('CREATE ROLE %I NOLOGIN', r) FROM unnest(ARRAY['migrator', 'refdata', 'refdata_reader', 'normalizer', 'detector']) AS r
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = r) \gexec
+
+ALTER ROLE migrator LOGIN PASSWORD :'migrator_pw';
+ALTER ROLE refdata LOGIN PASSWORD :'refdata_pw';
+ALTER ROLE normalizer LOGIN PASSWORD :'normalizer_pw';
+ALTER ROLE detector LOGIN PASSWORD :'detector_pw';
+GRANT refdata_reader TO normalizer;
+
+ALTER DATABASE bgp OWNER TO migrator;
+SELECT 'CREATE DATABASE bgp_test OWNER migrator' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'bgp_test') \gexec
+
+REVOKE ALL ON DATABASE bgp FROM PUBLIC;
+REVOKE ALL ON DATABASE bgp_test FROM PUBLIC;
+GRANT CONNECT ON DATABASE bgp, bgp_test TO refdata, refdata_reader, detector;
+SQL

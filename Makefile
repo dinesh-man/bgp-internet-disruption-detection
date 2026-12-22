@@ -1,5 +1,5 @@
 COMPOSE  := docker compose -f deploy/compose.yaml
-SERVICES := ingestor refdata normalizer
+SERVICES := ingestor refdata normalizer detector
 VERSION  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
 
 .DEFAULT_GOAL := help
@@ -52,8 +52,8 @@ check: fmt-check vet lint vuln proto-lint test-race build ## Everything CI runs
 
 # ---- Host targets: local stack, images and dev container ----
 
-up: ## Build and start the local stack (Kafka, PostgreSQL, topic setup, migrations, pipeline services)
-	$(COMPOSE) up -d --build kafka kafka-init postgres migrate $(SERVICES)
+up: ## Build and start the local stack (Kafka, PostgreSQL, topics, logins, migrations, pipeline services)
+	$(COMPOSE) up -d --build kafka kafka-init postgres db-logins migrate $(SERVICES)
 
 down: ## Stop all containers (volumes are kept)
 	$(COMPOSE) down

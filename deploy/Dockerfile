@@ -45,7 +45,8 @@ COPY . .
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
-      -o /out/app ./cmd/${SERVICE}
+      -o /out/app ./cmd/${SERVICE} && \
+    mkdir -p /out/cache
 
 # ---- migrate: applies pending migrations/ on every deployment, then exits -------
 # On a new database goose applies every file; afterwards only files numbered
@@ -73,6 +74,9 @@ LABEL org.opencontainers.image.source="https://github.com/dinesh-man/bgp-interne
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=build /out/app /app
+# The only writable path, for services that need a cache (mounted as a volume;
+# the root filesystem stays read-only).
+COPY --from=build --chown=65532:65532 /out/cache /var/cache/app
 USER 65532:65532
 EXPOSE 8080
 ENTRYPOINT ["/app"]

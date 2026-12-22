@@ -27,7 +27,8 @@ In Kubernetes the same rules apply through the pod security context: `runAsNonRo
 | Control | Implementation |
 |---|---|
 | Untrusted input | External feeds are size-limited (1 MiB per RIS Live message, 128 MiB per downloaded file, 64 KiB per line), only required fields are parsed, parsers are fuzz-tested; malformed live messages are counted and skipped, malformed reference files are rejected as a whole |
-| Download integrity | Registry files are verified against the MD5 files the registries publish and against their own record-count summaries before use |
+| Download integrity | Registry files are verified against the MD5 files the registries publish and against their own record-count summaries before use. RIS snapshots are written under a temporary name, checked against the announced length and renamed only when complete; stalled downloads are aborted; the MRT parser rejects malformed records and is fuzz-tested |
+| Writable storage | Service root filesystems stay read-only; the only writable path is `/var/cache/app`, mounted as a volume where a service needs a cache (the detector's snapshots) |
 | HTTP hardening | Read-header, read, write and idle timeouts; maximum header size |
 | Errors and logs | Errors are wrapped with context; no secrets or credentials in logs |
 | Configuration | Environment variables only; no secrets in the repository |
@@ -37,7 +38,7 @@ In Kubernetes the same rules apply through the pod security context: `runAsNonRo
 
 | Control | Implementation |
 |---|---|
-| Least privilege | One login per service, plus a separate `migrator` login that alone owns the database and applies schema changes (as a deployment step, not at service start-up). Service logins can only read and write rows: `refdata` may select, insert and delete in the `refdata` schema but cannot create, alter or drop tables; `normalizer` belongs to the read-only `refdata_reader` role. Services never use the superuser. Integration tests verify these denials |
+| Least privilege | One login per service, plus a separate `migrator` login that alone owns the database and applies schema changes (as a deployment step, not at service start-up). Service logins can only read and write rows: `refdata` may select, insert and delete in the `refdata` schema but cannot create, alter or drop tables; `normalizer` belongs to the read-only `refdata_reader` role; `detector` may only select, insert and update its checkpoints. Services never use the superuser. Integration tests verify these denials |
 | No public access | `CONNECT` is revoked from `PUBLIC`; only the service roles may connect |
 | Credentials | Passwords come from environment variables (local development values are clearly marked and overridable; Kubernetes Secrets in production) and are never logged — connection errors omit the URL |
 | PostgreSQL container | Runs as the image's non-root `postgres` user with a read-only filesystem, all capabilities dropped and `no-new-privileges` |

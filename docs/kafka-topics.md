@@ -23,7 +23,7 @@ flowchart LR
 | `routing.raw` | ingestor | normalizer | collector + peer (e.g. `rrc13.ripe.net\|195.208.208.147`) | Original RIS Live JSON message, unchanged | 24 h | **Live** |
 | `routing.normalized` | normalizer | detector | prefix (canonical form); peer state: written to every partition | Protobuf `routing.v1.RoutingEvent` ([contract](../proto/routing/v1/routing_event.proto)) — one route change per prefix, labelled with origin network and registered country, or one peer session change | 24 h | **Live** |
 | `routing.dlq` | normalizer (and later others) | operators / reprocessing | original key | Original bytes + error headers | 7 days | **Live** |
-| `routing.anomalies` | detector | correlator | origin ASN | Protobuf `routing.v1.Anomaly` with attached evidence | 7 days | Step 4 |
+| `routing.anomalies` | detector | correlator | origin ASN | Protobuf `routing.v1.Anomaly` ([contract](../proto/routing/v1/anomaly.proto)) — start or end of a visibility loss for one prefix, with evidence | 7 days | **Live** |
 | `incidents.events` | api (transactional outbox) | notifier | incident ID | Protobuf `incident.v1.IncidentEvent` | 7 days | Step 7 |
 
 ## Partitions and retention per environment
@@ -35,6 +35,9 @@ Retention is a topic setting, defined where topics are created — never in serv
 | `routing.raw` | 6 | `retention.bytes` 256 MiB per partition (≈1.5 GiB total), `retention.ms` 6 h, `segment.bytes` 64 MiB | `retention.ms` 24 h, no size cap; broker disk sized from measured rate × 24 h × replication factor + headroom; alerts on disk usage and consumer lag |
 | `routing.normalized` | 6 | Same as `routing.raw` | Same as `routing.raw` |
 | `routing.dlq` | 1 | `retention.bytes` 64 MiB, `retention.ms` 7 days, `segment.bytes` 16 MiB | `retention.ms` 7 days; alert on any growth |
+| `routing.anomalies` | 6 | `retention.bytes` 64 MiB per partition, `retention.ms` 7 days, `segment.bytes` 16 MiB | `retention.ms` 7 days (low volume) |
+
+**Measured density:** `routing.normalized` takes about 0.6 MB/s on disk (≈65 bytes per event after compression), so the local 1.5 GiB cap holds under an hour and production needs about 50 GiB per day per replica. The detector does not rely on long retention: it restarts from its own checkpoints ([architecture](architecture.md#the-detector)).
 
 Six partitions comfortably exceed today's rate (2,500–4,500 raw messages/s, about 2.3 prefixes each, so roughly 10,000 normalized events/s) and allow up to six instances of each consumer. At a size cap Kafka deletes the oldest segment; producers are never blocked. Usage can briefly exceed a cap by up to one segment per partition because deletion runs periodically (every 60 s locally) and removes whole segments.
 

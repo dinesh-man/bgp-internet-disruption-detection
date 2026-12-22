@@ -1,0 +1,75 @@
+syntax = "proto3";
+
+package routing.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/dinesh-man/bgp-internet-disruption-detection/proto/routing/v1;routingv1";
+
+// Anomaly is one record on the routing.anomalies topic: the start or end of an
+// unusual change to one prefix, with the evidence behind it. Anomalies describe
+// what BGP shows; they never state a cause.
+//
+// Compatibility rules (see docs/kafka-topics.md): add fields with new numbers,
+// never reuse or renumber a field, and reserve the numbers of removed fields.
+message Anomaly {
+  // Deterministic identifier: the same for the STARTED and ENDED records of one
+  // anomaly, and for re-detections of it after a replay.
+  string anomaly_id = 1;
+  AnomalyKind kind = 2;
+  AnomalyPhase phase = 3;
+  // Canonical CIDR prefix, e.g. "203.0.113.0/24".
+  string prefix = 4;
+  // Network that originated the prefix before the change; 0 when unknown.
+  uint32 origin_asn = 5;
+  // When the change began: the event time at which the prefix first crossed the threshold.
+  google.protobuf.Timestamp started_at = 6;
+  // When the change was confirmed (STARTED) or the prefix recovered (ENDED).
+  google.protobuf.Timestamp observed_at = 7;
+
+  oneof evidence {
+    VisibilityEvidence visibility = 10;
+  }
+
+  Provenance provenance = 20;
+}
+
+// AnomalyKind is the type of change.
+enum AnomalyKind {
+  ANOMALY_KIND_UNSPECIFIED = 0;
+  // Most of the peers that normally see the prefix no longer do.
+  ANOMALY_KIND_VISIBILITY_LOSS = 1;
+}
+
+// AnomalyPhase says whether the anomaly began or ended.
+enum AnomalyPhase {
+  ANOMALY_PHASE_UNSPECIFIED = 0;
+  ANOMALY_PHASE_STARTED = 1;
+  ANOMALY_PHASE_ENDED = 2;
+}
+
+// VisibilityEvidence compares how many full-table peers see the prefix now with
+// how many saw it in the baseline, counting only peers whose sessions are up.
+message VisibilityEvidence {
+  uint32 baseline_peers = 1;
+  uint32 visible_peers = 2;
+}
+
+// Provenance records how the anomaly was detected, so it can be reproduced.
+message Provenance {
+  // Time of the RIS snapshot the baseline was taken from.
+  google.protobuf.Timestamp snapshot_time = 1;
+  // Version of the detection rules.
+  string rule_version = 2;
+  // Thresholds in force.
+  uint32 min_baseline_peers = 3;
+  double loss_ratio = 4;
+  double recovery_ratio = 5;
+  uint32 hold_seconds = 6;
+  // True while the detector's state may be incomplete (first start, before the
+  // next snapshot); such anomalies deserve lower confidence.
+  bool warming_up = 7;
+  // Position in routing.normalized of the event that confirmed the change.
+  int32 source_partition = 8;
+  int64 source_offset = 9;
+}

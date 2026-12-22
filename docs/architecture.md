@@ -105,7 +105,7 @@ Each component has one name used everywhere: `cmd/<name>` (program), `internal/<
 | **ingestor** | Deployment, 1 replica (live) · Job (replay) | RIS Live WebSocket or MRT update files | `routing.raw` | None | Single replica by design; if ever needed, shard by collector subscription ([ADR-0001](adr/0001-why-kafka.md#where-scaling-happens-one-ingestor-many-consumers)) |
 | **refdata** | CronJob (daily) | RIR delegation files, AS names | Postgres schema `refdata` | None | — |
 | **normalizer** | Deployment | `routing.raw`, reference data (read-only) | `routing.normalized`, `routing.dlq` | Reference data cached in memory | Kafka partitions |
-| **detector** | Deployment (stateful) | `routing.normalized`, MRT snapshot, Routinator | `routing.anomalies` | Routing state in memory | Kafka partitions |
+| **detector** | Deployment (stateful) | `routing.normalized`, RIS snapshots, Routinator *(Step 4b)* | `routing.anomalies` | Routing state in memory; checkpoints in Postgres schema `detector` | Kafka partitions |
 | **correlator** | Deployment (stateful) | `routing.anomalies` | Postgres schema `incidents`, MongoDB evidence, reports | Per-network/country baselines | Kafka partitions |
 | **api** *(planned)* | Deployment | Incidents and evidence (read-only) | REST, WebSocket; `incidents.events` via outbox | None | Replicas |
 | **notifier** *(planned)* | Deployment | `incidents.events` | Webhook deliveries | Delivery attempts | Kafka partitions |
@@ -116,7 +116,8 @@ Third-party containers: Kafka (KRaft mode), PostgreSQL, MongoDB, Routinator.
 
 - **ingestor is tiny, stateless and runs as one pod** — RIS Live disconnects slow readers, so it only reads, stamps and publishes. A WebSocket subscription is a broadcast: every connected client receives every message, so extra replicas would add duplicates, not throughput. One process has over 100× headroom; horizontal scaling starts at Kafka, where consumer groups split partitions between pods ([ADR-0001](adr/0001-why-kafka.md#where-scaling-happens-one-ingestor-many-consumers)).
 - **normalizer is separate** — parsing, splitting and enrichment scale independently without ever slowing the ingestor. It keeps the reference data (~47 MiB for ~460,000 entries) in memory, looks up each prefix's registered country by longest-prefix match ("the most specific registered block containing this prefix") and swaps in a new snapshot atomically when the refdata job loads new data, so lookups never wait for a lock or a database round-trip. On one CPU core it processes about 70,000 raw messages/s while catching up on a backlog — more than 15× the live rate.
-- **detector holds large in-memory state** — routing state for every prefix, partitioned by prefix; it has no database.
+- **detector holds large in-memory state** — for every prefix, which full-table peers see it now and which saw it in the baseline, stored as bitsets (one bit per peer). Each instance holds only the prefixes of the Kafka partitions it owns. It saves that state to PostgreSQL as checkpoints so restarts are fast; it never uses the database as an event log ([detector](#the-detector)).
+- **`routing.anomalies` re-keys from prefix to network** — the detector must see every update for a prefix in one place, the correlator every anomaly for a network. A network's prefixes are spread across all partitions, so merging the two would make results depend on how many pods run; the topic is the re-shuffle between the two keys.
 - **correlator is the only writer of incidents and evidence** — if a database is slow, only the correlator waits; detection keeps running.
 - **refdata is a batch job** — reference data changes daily, so it is not a long-running service. It downloads all sources in parallel, validates everything, then replaces the data in one transaction; any failure leaves the previous data untouched ([data-sources.md](data-sources.md#how-a-load-works)).
 
@@ -126,9 +127,9 @@ Third-party containers: Kafka (KRaft mode), PostgreSQL, MongoDB, Routinator.
 |---|---|---|
 | Never lose live data | Non-blocking ingestor with bounded buffer and asynchronous Kafka producer; reconnect gaps measured | [0001](adr/0001-why-kafka.md) |
 | Ordering | `routing.raw` keyed by collector + peer (per-peer order); re-keyed by canonical prefix, then by origin ASN. Each stage preserves the order it needs | [kafka-topics.md](kafka-topics.md#why-these-keys) |
-| Event time vs arrival time | Detection uses the BGP message timestamp; watermarks bound late data | planned |
-| Starting state | Detector loads the latest MRT snapshot, then consumes Kafka from the snapshot time (Kafka retention 24 h > 8 h snapshot interval). No checkpoint topic | planned |
-| Memory footprint | Compact per-prefix peer bitsets instead of full AS paths per peer (≈1.2 M prefixes × 512 bits ≈ 77 MB) | planned |
+| Event time vs arrival time | Detection rules run on the BGP message timestamp (a per-partition watermark), so replaying the same events gives the same anomalies | [detector](#the-detector) |
+| Starting state | Restart from the latest checkpoint (≤10 min old) and replay Kafka from its position; first start from the latest RIS snapshot plus Kafka from the snapshot time | [detector](#the-detector) |
+| Memory footprint | Per-prefix peer bitsets counting only full-table peers, laid out as parallel arrays: ~1.56 M prefixes in a few hundred MB, split across pods | [detector](#the-detector) |
 | Peer session resets | Peer up/down events (RIS `STATE` messages) are written to every partition of `routing.normalized`, so each detector instance can tell one peer going down from real visibility loss | [kafka-topics.md](kafka-topics.md#why-these-keys) |
 | Duplicates and retries | At-least-once delivery, idempotent consumers, dead-letter topic | planned |
 | Reproducibility | Reports record source files/offsets, rule versions and a content hash; replay must reproduce the hash | planned |
@@ -137,7 +138,7 @@ Third-party containers: Kafka (KRaft mode), PostgreSQL, MongoDB, Routinator.
 
 One PostgreSQL server and one MongoDB server, with **one schema per owner** and **exactly one writer per schema**. Readers use read-only database roles.
 
-**Schema changes are a deployment step, not part of any service.** All PostgreSQL schemas, tables and grants live in one numbered sequence in [`migrations/`](../migrations/) and are applied by the one-shot `migrate` job (the goose CLI in a small image built from the same Dockerfile) before services start — a Helm pre-install/pre-upgrade Job in production. goose records the last applied version in `goose_db_version`: a new database gets every file, an existing one only the files numbered higher than its current version. Only the `migrator` login owns the database and may change the schema; service logins can read and write rows but cannot create, alter or drop anything. Logins and passwords are created once when the database is initialised ([deploy/postgres-init.sh](../deploy/postgres-init.sh) locally).
+**Schema changes are a deployment step, not part of any service.** All PostgreSQL schemas, tables and grants live in one numbered sequence in [`migrations/`](../migrations/) and are applied by the one-shot `migrate` job (the goose CLI in a small image built from the same Dockerfile) before services start — a Helm pre-install/pre-upgrade Job in production. goose records the last applied version in `goose_db_version`: a new database gets every file, an existing one only the files numbered higher than its current version. Only the `migrator` login owns the database and may change the schema; service logins can read and write rows but cannot create, alter or drop anything. Logins and passwords are created by the idempotent one-shot `db-logins` step on every start ([deploy/postgres-logins.sh](../deploy/postgres-logins.sh) locally; provisioned by infrastructure in production), so adding a login never requires recreating the database.
 
 | Data | Store | Owner (only writer) | Read-only readers |
 |---|---|---|---|
@@ -146,6 +147,25 @@ One PostgreSQL server and one MongoDB server, with **one schema per owner** and 
 | Evidence documents | MongoDB `evidence` | correlator | api |
 | Users, roles, watchlists | Postgres `api` | api | notifier |
 | Routing state | Memory | detector | — |
+| Detector checkpoints (rebuildable) | Postgres `detector` (UNLOGGED table) | detector (login `detector`) | — |
+
+## The detector
+
+The detector keeps, for every prefix, a live picture of which peers can see it, and reports when most of them stop seeing it.
+
+**Measured on the real data** (all 23 active RIS collectors): one snapshot set is 3.4 GB compressed and is published every 8 hours (00:00, 08:00, 16:00 UTC); it lists 1.56 million prefixes and 455 million routes from 1,392 peers. Only **616 peers see (nearly) the full table**, and only they count for visibility — a peer that sees a few hundred prefixes would distort "seen by 310 of 320 peers".
+
+**State.** Per prefix: a *baseline* bitset (which full-table peers saw it in the snapshot), a *now* bitset (which see it currently) and the origin AS; one shared bitset says which peers' sessions are up. Visibility is `count(now ∧ up) / count(baseline ∧ up)`, so peers or whole collectors going down never look like a disruption. Prefixes are placed in Kafka partitions with the same hash as the producer, and each instance keeps only its partitions' prefixes.
+
+**Rule** (configurable). A prefix normally seen by at least 50 full-table peers that stays below 50% of its baseline for 60 seconds produces a `STARTED` anomaly; once back above 80% for 60 seconds, an `ENDED` anomaly with the same ID. The gap between the two thresholds stops a prefix hovering around one value from flapping. Anomalies carry the evidence (peer counts, times, snapshot time, thresholds, rule version, source offset) and are keyed by origin AS.
+
+**Starting and restarting.**
+- *Checkpoints:* every 10 minutes, and when partitions are revoked or the service stops, each partition's state and Kafka position are saved, zstd-compressed, to an UNLOGGED PostgreSQL table — rebuildable data that does not need the write-ahead log. A restart loads the checkpoint and replays only the minutes since.
+- *First start, or no usable checkpoint:* snapshots are downloaded in full to a cache volume (a streamed 400 MB download was seen to break mid-file), parsed twice in parallel (count each peer's routes to find full-table peers, then build the owned partitions), and Kafka is replayed from the snapshot time. If Kafka no longer holds everything since the snapshot — locally it keeps under an hour of `routing.normalized` — the partition is marked *warming up* and its anomalies say so.
+- *New snapshot (every 8 h):* the state is rebuilt from it and Kafka replayed from its time, which also makes warming-up partitions exact; open anomalies keep their old baseline so a snapshot taken during an outage does not hide it.
+- *Step 6 follow-up:* RIPE's 5-minute update files will fill the gap between snapshot and Kafka on a first start, removing the warm-up.
+
+**Measured locally** (one instance owning all 6 partitions): 1.56 million prefixes from 617 full-table peers, about 260,000 per partition; heap 0.5–1 GiB; about 83 ns and no allocations per applied event. First start took 7 minutes including the snapshot download (RIPE serves about 3 MB/s and drops long transfers, so downloads resume with HTTP range requests). A checkpoint round is **about 11 MB** (1.8 MB per partition, zstd-compressed). Locally, loading the checkpoints took about a second; the detector then replays the events since the last save (none after a clean shutdown, up to the 10-minute interval after a crash) at about 240,000 events/s measured, so ten minutes of events take roughly 25 seconds. In Kubernetes, pod scheduling, image pull and the consumer-group rebalance come on top — expect a restart of roughly half a minute to a couple of minutes, independent of the snapshot.
 
 ## 6. Engineering rules
 

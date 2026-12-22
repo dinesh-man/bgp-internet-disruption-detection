@@ -1,0 +1,309 @@
+package detector
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"maps"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/kafka"
+	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/mrt/mrttest"
+	routingv1 "github.com/dinesh-man/bgp-internet-disruption-detection/proto/routing/v1"
+)
+
+var snapTime = time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+
+// writeSnapshots writes two collectors' snapshots: 12 full-table peers per
+// collector that see every prefix, plus one partial peer that sees one prefix.
+func writeSnapshots(t *testing.T, prefixes []netip.Prefix) []SnapshotFile {
+	t.Helper()
+	dir := t.TempDir()
+	var files []SnapshotFile
+	for c, name := range []string{"rrc00", "rrc01"} {
+		var addrs []netip.Addr
+		var asns []uint32
+		for i := range 13 {
+			addrs = append(addrs, netip.AddrFrom4([4]byte{192, 0, byte(c), byte(i + 1)}))
+			asns = append(asns, uint32(64496+i)) //nolint:gosec // test data
+		}
+		var ribs []mrttest.RIB
+		for n, p := range prefixes {
+			rib := mrttest.RIB{Prefix: p}
+			for i := range 12 {
+				rib.Routes = append(rib.Routes, mrttest.Route{Peer: uint16(i), Path: []uint32{asns[i], 64500}}) //nolint:gosec // test data
+			}
+			if n == 0 {
+				rib.Routes = append(rib.Routes, mrttest.Route{Peer: 12, Path: []uint32{asns[12], 64500}})
+			}
+			ribs = append(ribs, rib)
+		}
+		path := filepath.Join(dir, name+"-bview.gz")
+		if err := os.WriteFile(path, mrttest.Gzip(mrttest.Snapshot(snapTime, addrs, asns, ribs, mrttest.Options{})), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, SnapshotFile{collector: name, path: path})
+	}
+	return files
+}
+
+func testPrefixes(n int) []netip.Prefix {
+	out := make([]netip.Prefix, n)
+	for i := range out {
+		out[i] = netip.PrefixFrom(netip.AddrFrom4([4]byte{203, 0, byte(i), 0}), 24)
+	}
+	return out
+}
+
+func TestBuildPartitionsFromSnapshots(t *testing.T) {
+	prefixes := testPrefixes(40)
+	files := writeSnapshots(t, prefixes)
+	b, err := buildPartitions(context.Background(), files, []int32{0, 2}, 3, 0.9, 2)
+	if err != nil {
+		t.Fatalf("buildPartitions() error: %v", err)
+	}
+	if b.peers != 24 || !b.snapshotTime.Equal(snapTime) {
+		t.Fatalf("got %d full-table peers at %v; want 24 (the partial peers excluded)", b.peers, b.snapshotTime)
+	}
+	total := 0
+	for p, st := range b.states {
+		for _, prefix := range st.prefixes {
+			key := []byte(prefix.String())
+			if partitionOf(key, 3) != p {
+				t.Errorf("prefix %s placed in partition %d", prefix, p)
+			}
+			id := st.index[prefix]
+			if got := st.baseline(id).andCount(st.up); got != 24 || st.origin[id] != 64500 {
+				t.Errorf("%s: baseline %d peers, origin %d; want 24 and 64500", prefix, got, st.origin[id])
+			}
+		}
+		total += len(st.prefixes)
+	}
+	if _, ok := b.states[1]; ok || total == 0 || total >= len(prefixes) {
+		t.Errorf("want only partitions 0 and 2 (a share of %d prefixes), got %d prefixes in %d partitions", len(prefixes), total, len(b.states))
+	}
+}
+
+func TestCheckpointRoundTrip(t *testing.T) {
+	p, keys, prefix := newTestState(20)
+	p.offset, p.warming = 12345, true
+	for i := range 15 {
+		p.withdraw(prefix, keys[i], at(0), testThresholds)
+	}
+	p.advance(at(120), testThresholds, func(transition) {})
+	p.peerDown(keys[19])
+
+	data, err := encodeCheckpoint(Checkpoint{partitions: 6, state: p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := decodeCheckpoint(data)
+	if err != nil {
+		t.Fatalf("decodeCheckpoint() error: %v", err)
+	}
+	q := c.state
+	if c.partitions != 6 || q.offset != 12345 || !q.warming || q.watermark != p.watermark || !q.snapshotTime.Equal(p.snapshotTime) {
+		t.Fatalf("header mismatch: %+v", q)
+	}
+	id := q.index[prefix]
+	// Peers 15–19 still saw the prefix; peer 19 then went down.
+	if q.status[id] != statusLost || q.startedAt[id] != at(0) || q.up.has(19) || q.now(id).andCount(q.up) != 4 ||
+		q.baseline(id).andCount(q.up) != 19 || len(q.watch) != 1 || q.origin[id] != 64500 {
+		t.Fatalf("state mismatch after round trip")
+	}
+	if _, err := decodeCheckpoint(data[:len(data)/2]); err == nil {
+		t.Error("truncated checkpoint accepted")
+	}
+}
+
+// fakes for the service
+
+type fakeControl struct {
+	mu      sync.Mutex
+	resumed map[int32]int64
+	offsets map[int64]map[int32]int64 // by timestamp argument
+}
+
+func (f *fakeControl) ResumeAt(_ string, offsets map[int32]int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	maps.Copy(f.resumed, offsets)
+}
+func (f *fakeControl) Pause(string, []int32) {}
+func (f *fakeControl) ListOffsets(_ context.Context, _ string, parts []int32, millis int64) (map[int32]int64, error) {
+	out := map[int32]int64{}
+	for _, p := range parts {
+		if m, ok := f.offsets[millis]; ok {
+			out[p] = m[p]
+		}
+	}
+	return out, nil
+}
+
+type fakeProducer struct {
+	mu      sync.Mutex
+	records []kafka.Record
+}
+
+func (f *fakeProducer) Produce(_ context.Context, rec kafka.Record, done func(error)) {
+	f.mu.Lock()
+	f.records = append(f.records, rec)
+	f.mu.Unlock()
+	done(nil)
+}
+func (f *fakeProducer) Flush(context.Context) error { return nil }
+
+type memStore struct {
+	mu   sync.Mutex
+	data map[int32][]byte
+}
+
+func (m *memStore) Save(_ context.Context, p int32, _ int64, _ time.Time, data []byte) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.data[p] = data
+	return nil
+}
+func (m *memStore) Load(_ context.Context, p int32) (Checkpoint, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	data, ok := m.data[p]
+	if !ok {
+		return Checkpoint{}, false, nil
+	}
+	c, err := decodeCheckpoint(data)
+	return c, err == nil, err
+}
+
+type staticSnapshots struct{ files []SnapshotFile }
+
+func (s staticSnapshots) Sync(context.Context) ([]SnapshotFile, bool, error) {
+	return s.files, false, nil
+}
+
+func routeEvent(t *testing.T, action routingv1.Action, collector string, peer int, prefix netip.Prefix, at time.Time) []byte {
+	t.Helper()
+	c := map[string]byte{"rrc00": 0, "rrc01": 1}[collector]
+	b, err := proto.Marshal(&routingv1.RoutingEvent{
+		Collector: collector + ".ripe.net", Peer: netip.AddrFrom4([4]byte{192, 0, c, byte(peer + 1)}).String(),
+		EventTime: timestamppb.New(at),
+		Payload:   &routingv1.RoutingEvent_Route{Route: &routingv1.RouteChange{Action: action, Prefix: prefix.String(), OriginAsn: 64500}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestServiceDetectsLossAndResumesFromCheckpoint(t *testing.T) {
+	prefixes := testPrefixes(30)
+	files := writeSnapshots(t, prefixes)
+	cfg := Config{InputTopic: "routing.normalized", FullTableRatio: 0.9, BuildWorkers: 2, ShutdownTimeout: time.Second,
+		Thresholds: Thresholds{MinBaselinePeers: 10, LossRatio: 0.5, RecoveryRatio: 0.8, Hold: time.Minute}}
+	control := &fakeControl{resumed: map[int32]int64{}, offsets: map[int64]map[int32]int64{
+		snapTime.UnixMilli(): {0: 100}, kafka.OffsetEarliest: {0: 0},
+	}}
+	prod, store := &fakeProducer{}, &memStore{data: map[int32][]byte{}}
+	newSvc := func() *Service {
+		svc := NewService(cfg, 1, prod, store, staticSnapshots{files}, NewMetrics(prometheus.NewRegistry()), slog.New(slog.NewTextHandler(io.Discard, nil)))
+		svc.SetControl(control)
+		return svc
+	}
+	ctx := context.Background()
+
+	// First start: no checkpoint, so the partition is built from the snapshot and
+	// resumed at the offset of the snapshot time.
+	svc := newSvc()
+	svc.Assigned([]int32{0})
+	if err := svc.load(ctx, []int32{0}); err != nil {
+		t.Fatalf("load() error: %v", err)
+	}
+	if control.resumed[0] != 100 || svc.Ready(ctx) != nil {
+		t.Fatalf("partition resumed at %d, want 100 (snapshot time)", control.resumed[0])
+	}
+
+	// 18 of 24 peers withdraw the prefix, and two minutes pass.
+	prefix := prefixes[3]
+	start := snapTime.Add(time.Hour)
+	var msgs []kafka.Message
+	for i := range 18 {
+		collector := []string{"rrc00", "rrc01"}[i%2]
+		msgs = append(msgs, kafka.Message{Partition: 0, Offset: int64(100 + i), Value: routeEvent(t, routingv1.Action_ACTION_WITHDRAW, collector, i/2, prefix, start)})
+	}
+	msgs = append(msgs, kafka.Message{Partition: 0, Offset: 118, Value: routeEvent(t, routingv1.Action_ACTION_ANNOUNCE, "rrc00", 0, prefixes[5], start.Add(2*time.Minute))})
+	msgs = append(msgs, kafka.Message{Partition: 0, Offset: 99, Value: []byte("before the start offset: ignored")})
+	if err := svc.HandlePartition(ctx, msgs); err != nil {
+		t.Fatal(err)
+	}
+	if len(prod.records) != 1 {
+		t.Fatalf("got %d anomaly records, want 1", len(prod.records))
+	}
+	var a routingv1.Anomaly
+	if err := proto.Unmarshal(prod.records[0].Value, &a); err != nil {
+		t.Fatal(err)
+	}
+	if a.GetPhase() != routingv1.AnomalyPhase_ANOMALY_PHASE_STARTED || a.GetPrefix() != prefix.String() || a.GetOriginAsn() != 64500 ||
+		a.GetVisibility().GetBaselinePeers() != 24 || a.GetVisibility().GetVisiblePeers() != 6 ||
+		!a.GetStartedAt().AsTime().Equal(start) || string(prod.records[0].Key) != "64500" ||
+		a.GetProvenance().GetRuleVersion() != ruleVersion || a.GetProvenance().GetWarmingUp() {
+		t.Fatalf("unexpected anomaly: %v (key %s)", &a, prod.records[0].Key)
+	}
+
+	// Revoking saves a checkpoint; a new instance resumes from it instead of the snapshot.
+	svc.Revoked(ctx, []int32{0}, false)
+	svc2 := newSvc()
+	svc2.Assigned([]int32{0})
+	if err := svc2.load(ctx, []int32{0}); err != nil {
+		t.Fatal(err)
+	}
+	if control.resumed[0] != 119 {
+		t.Fatalf("resumed at %d, want 119 (after the last applied event)", control.resumed[0])
+	}
+	// The open anomaly survived: recovery produces ENDED with the same ID.
+	var rec []kafka.Message
+	for i := range 18 {
+		collector := []string{"rrc00", "rrc01"}[i%2]
+		rec = append(rec, kafka.Message{Partition: 0, Offset: int64(119 + i), Value: routeEvent(t, routingv1.Action_ACTION_ANNOUNCE, collector, i/2, prefix, start.Add(10*time.Minute))})
+	}
+	rec = append(rec, kafka.Message{Partition: 0, Offset: 137, Value: routeEvent(t, routingv1.Action_ACTION_ANNOUNCE, "rrc00", 0, prefixes[5], start.Add(12*time.Minute))})
+	if err := svc2.HandlePartition(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	if len(prod.records) != 2 {
+		t.Fatalf("got %d records, want STARTED and ENDED", len(prod.records))
+	}
+	var end routingv1.Anomaly
+	_ = proto.Unmarshal(prod.records[1].Value, &end)
+	if end.GetPhase() != routingv1.AnomalyPhase_ANOMALY_PHASE_ENDED || end.GetAnomalyId() != a.GetAnomalyId() {
+		t.Fatalf("want ENDED with the same anomaly ID, got %v", &end)
+	}
+}
+
+func TestServiceMarksWarmingWhenKafkaLacksHistory(t *testing.T) {
+	files := writeSnapshots(t, testPrefixes(5))
+	cfg := Config{InputTopic: "routing.normalized", FullTableRatio: 0.9, BuildWorkers: 1, ShutdownTimeout: time.Second,
+		Thresholds: testThresholds}
+	// The snapshot is older than anything Kafka still holds: the offset for the
+	// snapshot time is the earliest retained offset, and earlier data was deleted.
+	control := &fakeControl{resumed: map[int32]int64{}, offsets: map[int64]map[int32]int64{
+		snapTime.UnixMilli(): {0: 5000}, kafka.OffsetEarliest: {0: 5000},
+	}}
+	svc := NewService(cfg, 1, &fakeProducer{}, &memStore{data: map[int32][]byte{}}, staticSnapshots{files}, NewMetrics(prometheus.NewRegistry()), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	svc.SetControl(control)
+	svc.Assigned([]int32{0})
+	if err := svc.load(context.Background(), []int32{0}); err != nil {
+		t.Fatal(err)
+	}
+	if st := svc.owned[0].state; st == nil || !st.warming {
+		t.Fatalf("want a warming-up state, got %+v", st)
+	}
+}

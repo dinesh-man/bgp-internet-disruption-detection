@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
+	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"github.com/twmb/franz-go/pkg/kmsg"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -43,6 +46,19 @@ type Handler interface {
 	Flush(ctx context.Context) error
 }
 
+// AssignmentHandler manages partition positions itself instead of relying on
+// offsets committed to Kafka, for consumers that save their own state together
+// with the position (such as the detector's checkpoints).
+type AssignmentHandler interface {
+	// Assigned is called when partitions are assigned. They start paused; call
+	// Consumer.ResumeAt once their state is ready.
+	Assigned(partitions []int32)
+	// Revoked is called before partitions are handed to another member; their
+	// state may still be saved. Lost partitions (already owned elsewhere) are
+	// reported with lost=true and must not be saved.
+	Revoked(ctx context.Context, partitions []int32, lost bool)
+}
+
 // ConsumerConfig configures a Consumer.
 type ConsumerConfig struct {
 	Brokers  []string
@@ -51,6 +67,9 @@ type ConsumerConfig struct {
 	ClientID string
 	// MaxPollRecords bounds how many records one batch contains.
 	MaxPollRecords int
+	// Assignment, when set, hands partition positions to the caller: offsets are
+	// never committed. Only a single topic is supported in this mode.
+	Assignment AssignmentHandler
 }
 
 // Consumer reads topics as a member of a consumer group with at-least-once
@@ -60,6 +79,7 @@ type Consumer struct {
 	client   *kgo.Client
 	maxPoll  int
 	commitTO time.Duration
+	commit   bool
 }
 
 // NewConsumer creates a consumer group member. A group without committed offsets
@@ -68,7 +88,32 @@ func NewConsumer(cfg ConsumerConfig) (*Consumer, error) {
 	if len(cfg.Brokers) == 0 || cfg.Group == "" || len(cfg.Topics) == 0 {
 		return nil, errors.New("kafka consumer: brokers, group and topics are required")
 	}
-	client, err := kgo.NewClient(
+	if cfg.Assignment != nil && len(cfg.Topics) != 1 {
+		return nil, errors.New("kafka consumer: assignment handling supports one topic")
+	}
+	var opts []kgo.Opt
+	if h := cfg.Assignment; h != nil {
+		topic := cfg.Topics[0]
+		opts = append(opts,
+			kgo.OnPartitionsAssigned(func(_ context.Context, cl *kgo.Client, m map[string][]int32) {
+				if parts := m[topic]; len(parts) > 0 {
+					cl.PauseFetchPartitions(map[string][]int32{topic: parts})
+					h.Assigned(parts)
+				}
+			}),
+			kgo.OnPartitionsRevoked(func(ctx context.Context, _ *kgo.Client, m map[string][]int32) {
+				if parts := m[topic]; len(parts) > 0 {
+					h.Revoked(ctx, parts, false)
+				}
+			}),
+			kgo.OnPartitionsLost(func(ctx context.Context, _ *kgo.Client, m map[string][]int32) {
+				if parts := m[topic]; len(parts) > 0 {
+					h.Revoked(ctx, parts, true)
+				}
+			}),
+		)
+	}
+	client, err := kgo.NewClient(append(opts,
 		kgo.SeedBrokers(cfg.Brokers...),
 		kgo.ClientID(cfg.ClientID),
 		kgo.ConsumerGroup(cfg.Group),
@@ -82,7 +127,7 @@ func NewConsumer(cfg ConsumerConfig) (*Consumer, error) {
 		// compressed bytes; zstd batches expand several times when decoded.
 		kgo.FetchMaxBytes(8<<20),
 		kgo.FetchMaxPartitionBytes(1<<20),
-	)
+	)...)
 	if err != nil {
 		return nil, fmt.Errorf("kafka consumer: %w", err)
 	}
@@ -90,7 +135,73 @@ func NewConsumer(cfg ConsumerConfig) (*Consumer, error) {
 	if maxPoll <= 0 {
 		maxPoll = 5_000
 	}
-	return &Consumer{client: client, maxPoll: maxPoll, commitTO: 10 * time.Second}, nil
+	return &Consumer{client: client, maxPoll: maxPoll, commitTO: 10 * time.Second, commit: cfg.Assignment == nil}, nil
+}
+
+// ResumeAt starts consuming the given partitions of topic at the given offsets.
+func (c *Consumer) ResumeAt(topic string, offsets map[int32]int64) {
+	set := make(map[int32]kgo.EpochOffset, len(offsets))
+	parts := make([]int32, 0, len(offsets))
+	for p, o := range offsets {
+		set[p] = kgo.EpochOffset{Epoch: -1, Offset: o}
+		parts = append(parts, p)
+	}
+	c.client.SetOffsets(map[string]map[int32]kgo.EpochOffset{topic: set})
+	c.client.ResumeFetchPartitions(map[string][]int32{topic: parts})
+}
+
+// Pause stops fetching the given partitions until ResumeAt.
+func (c *Consumer) Pause(topic string, partitions []int32) {
+	c.client.PauseFetchPartitions(map[string][]int32{topic: partitions})
+}
+
+// Special timestamps for ListOffsets.
+const (
+	OffsetEarliest int64 = -2
+	OffsetLatest   int64 = -1
+)
+
+// ListOffsets returns, per partition, the first offset whose record timestamp is
+// at or after millis (Unix milliseconds), or the earliest/latest offset for
+// OffsetEarliest/OffsetLatest. Partitions with no such record get the latest offset.
+func (c *Consumer) ListOffsets(ctx context.Context, topic string, partitions []int32, millis int64) (map[int32]int64, error) {
+	req := kmsg.NewPtrListOffsetsRequest()
+	t := kmsg.NewListOffsetsRequestTopic()
+	t.Topic = topic
+	for _, p := range partitions {
+		rp := kmsg.NewListOffsetsRequestTopicPartition()
+		rp.Partition, rp.Timestamp = p, millis
+		t.Partitions = append(t.Partitions, rp)
+	}
+	req.Topics = append(req.Topics, t)
+	shards := c.client.RequestSharded(ctx, req)
+	out := make(map[int32]int64, len(partitions))
+	var missing []int32
+	for _, sh := range shards {
+		if sh.Err != nil {
+			return nil, fmt.Errorf("list offsets: %w", sh.Err)
+		}
+		for _, rt := range sh.Resp.(*kmsg.ListOffsetsResponse).Topics { //nolint:forcetypeassert // request type above
+			for _, rp := range rt.Partitions {
+				if err := kerr.ErrorForCode(rp.ErrorCode); err != nil {
+					return nil, fmt.Errorf("list offsets %s/%d: %w", topic, rp.Partition, err)
+				}
+				if rp.Offset < 0 {
+					missing = append(missing, rp.Partition)
+					continue
+				}
+				out[rp.Partition] = rp.Offset
+			}
+		}
+	}
+	if len(missing) > 0 && millis != OffsetLatest {
+		latest, err := c.ListOffsets(ctx, topic, missing, OffsetLatest)
+		if err != nil {
+			return nil, err
+		}
+		maps.Copy(out, latest)
+	}
+	return out, nil
 }
 
 // Run consumes until ctx is cancelled or the handler fails. Each poll is processed
@@ -147,6 +258,9 @@ func (c *Consumer) processBatch(ctx context.Context, fetches kgo.Fetches, h Hand
 		return fmt.Errorf("flush batch: %w", err)
 	}
 
+	if !c.commit {
+		return nil
+	}
 	// Commit even while shutting down: the batch's output is already durable.
 	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.commitTO)
 	defer cancel()

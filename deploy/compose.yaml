@@ -34,6 +34,7 @@ services:
       POSTGRES_TEST_MIGRATOR_URL: postgres://migrator:${MIGRATOR_DB_PASSWORD:-migrator-local-only}@postgres:5432/bgp_test?sslmode=disable
       POSTGRES_TEST_URL: postgres://refdata:${REFDATA_DB_PASSWORD:-refdata-local-only}@postgres:5432/bgp_test?sslmode=disable
       POSTGRES_TEST_READER_URL: postgres://normalizer:${NORMALIZER_DB_PASSWORD:-normalizer-local-only}@postgres:5432/bgp_test?sslmode=disable
+      POSTGRES_TEST_DETECTOR_URL: postgres://detector:${DETECTOR_DB_PASSWORD:-detector-local-only}@postgres:5432/bgp_test?sslmode=disable
     volumes:
       - ..:/workspace
       - go-mod-cache:/go/pkg/mod
@@ -96,6 +97,8 @@ services:
         create routing.normalized 6 retention.bytes=268435456,retention.ms=21600000,segment.bytes=67108864
         # routing.dlq: 1 partition, 64 MiB maximum, 7 days, 16 MiB segments
         create routing.dlq 1 retention.bytes=67108864,retention.ms=604800000,segment.bytes=16777216
+        # routing.anomalies: low volume; 6 partitions x 64 MiB maximum, 7 days, 16 MiB segments
+        create routing.anomalies 6 retention.bytes=67108864,retention.ms=604800000,segment.bytes=16777216
 
   # PostgreSQL 18. Local-only passwords below can be overridden in deploy/.env.
   # Inside the compose network: postgres:5432. From the host: localhost:5433.
@@ -112,14 +115,10 @@ services:
       POSTGRES_DB: bgp
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres-local-only}
-      MIGRATOR_DB_PASSWORD: ${MIGRATOR_DB_PASSWORD:-migrator-local-only}
-      REFDATA_DB_PASSWORD: ${REFDATA_DB_PASSWORD:-refdata-local-only}
-      NORMALIZER_DB_PASSWORD: ${NORMALIZER_DB_PASSWORD:-normalizer-local-only}
     ports:
       - "5433:5432"
     volumes:
       - postgres-data:/var/lib/postgresql
-      - ./postgres-init.sh:/docker-entrypoint-initdb.d/10-roles.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d bgp"]
       interval: 5s
@@ -131,6 +130,31 @@ services:
           cpus: "1.0"
           memory: 512M
 
+  # Creates logins and databases and syncs their passwords, then exits. Idempotent,
+  # so it runs on every start; adding a login never requires recreating the volume.
+  db-logins:
+    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    restart: "no"
+    user: "70:70"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["sh", "/postgres-logins.sh"]
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGDATABASE: bgp
+      PGPASSWORD: ${POSTGRES_PASSWORD:-postgres-local-only}
+      MIGRATOR_DB_PASSWORD: ${MIGRATOR_DB_PASSWORD:-migrator-local-only}
+      REFDATA_DB_PASSWORD: ${REFDATA_DB_PASSWORD:-refdata-local-only}
+      NORMALIZER_DB_PASSWORD: ${NORMALIZER_DB_PASSWORD:-normalizer-local-only}
+      DETECTOR_DB_PASSWORD: ${DETECTOR_DB_PASSWORD:-detector-local-only}
+    volumes:
+      - ./postgres-logins.sh:/postgres-logins.sh:ro
+
   # Applies pending migrations/ with the migrator login, then exits (a Helm
   # pre-install/pre-upgrade Job in production). Services start only after it succeeds.
   migrate:
@@ -141,8 +165,8 @@ services:
       target: migrate
     image: bgp-disruption/migrate:local
     depends_on:
-      postgres:
-        condition: service_healthy
+      db-logins:
+        condition: service_completed_successfully
     environment:
       GOOSE_DBSTRING: postgres://migrator:${MIGRATOR_DB_PASSWORD:-migrator-local-only}@postgres:5432/bgp?sslmode=disable
 
@@ -205,9 +229,38 @@ services:
     ports:
       - "8082:8080"            # health and metrics: http://localhost:8082/metrics
 
+  detector:
+    <<: *go-service
+    build:
+      <<: *go-build
+      args:
+        SERVICE: detector
+    image: bgp-disruption/detector:local
+    stop_grace_period: 40s     # time to save a final checkpoint per partition
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BROKERS: kafka:9092
+      POSTGRES_URL: postgres://detector:${DETECTOR_DB_PASSWORD:-detector-local-only}@postgres:5432/bgp?sslmode=disable
+      LOG_LEVEL: info
+      GOMEMLIMIT: 1300MiB      # Go GC target, below the 1536M container limit
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"          # snapshot files are read in parallel
+          memory: 1536M        # routing state; briefly two copies while rebuilding from a new snapshot
+    volumes:
+      - detector-cache:/var/cache/app   # RIS snapshots (~3.5 GB), kept across restarts
+    ports:
+      - "8083:8080"            # health and metrics: http://localhost:8083/metrics
+
 volumes:
   go-mod-cache:
   go-build-cache:
   golangci-cache:
   kafka-data:
   postgres-data:
+  detector-cache:
