@@ -9,17 +9,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/prefixtable"
 	routingv1 "github.com/dinesh-man/bgp-internet-disruption-detection/proto/routing/v1"
 )
 
 // testRefdata registers documentation ranges and networks used by the samples.
 func testRefdata() *Refdata {
-	r := &Refdata{Version: 1, blocks: newPrefixTable[string](), networks: map[uint32]network{
+	r := &Refdata{Version: 1, blocks: prefixtable.New[string](), networks: map[uint32]network{
 		64500: {Name: "EXAMPLE-NET", Country: "IN"},
 	}}
-	r.blocks.insert(netip.MustParsePrefix("203.0.112.0/22"), "IN")
-	r.blocks.insert(netip.MustParsePrefix("198.51.100.0/24"), "US")
-	r.blocks.insert(netip.MustParsePrefix("2001:db8::/32"), "AU")
+	r.blocks.Insert(netip.MustParsePrefix("203.0.112.0/22"), "IN")
+	r.blocks.Insert(netip.MustParsePrefix("198.51.100.0/24"), "US")
+	r.blocks.Insert(netip.MustParsePrefix("2001:db8::/32"), "AU")
 	return r
 }
 

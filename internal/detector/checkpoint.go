@@ -11,11 +11,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/klauspost/compress/zstd"
+
+	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/prefixtable"
 )
 
 // checkpointVersion changes whenever the encoding below changes; older
 // checkpoints are then ignored and the state is rebuilt from a snapshot.
-const checkpointVersion = 1
+const checkpointVersion = 2
 
 var errCheckpointFormat = errors.New("checkpoint: unsupported or corrupt data")
 
@@ -58,6 +60,38 @@ func encodeCheckpoint(c Checkpoint) ([]byte, error) {
 	}
 	b = appendWords(b, p.bits)
 
+	// Origins: known extra origins, covering prefixes of sub-prefixes, alternate origins.
+	b = binary.AppendUvarint(b, uint64(len(p.known)))
+	for id, origins := range p.known {
+		b = binary.AppendUvarint(b, uint64(id))
+		b = binary.AppendUvarint(b, uint64(len(origins)))
+		for _, o := range origins {
+			b = binary.AppendUvarint(b, uint64(o))
+		}
+	}
+	b = binary.AppendUvarint(b, uint64(len(p.cover)))
+	for id, c := range p.cover {
+		b = binary.AppendUvarint(b, uint64(id))
+		b = appendBytes(b, c.Addr().AsSlice())
+		b = append(b, byte(c.Bits())) //nolint:gosec // 0..128
+	}
+	b = binary.AppendUvarint(b, uint64(len(p.alt)))
+	for id, alts := range p.alt {
+		b = binary.AppendUvarint(b, uint64(id))
+		b = binary.AppendUvarint(b, uint64(len(alts)))
+		for _, a := range alts {
+			b = binary.AppendUvarint(b, uint64(a.asn))
+			b = appendBool(b, a.inPath)
+			b = append(b, byte(a.status))
+			b = binary.AppendVarint(b, a.since)
+			b = binary.AppendVarint(b, a.startedAt)
+			b = appendWords(b, a.peers)
+		}
+	}
+	return compress(b)
+}
+
+func compress(b []byte) ([]byte, error) {
 	enc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedFastest))
 	if err != nil {
 		return nil, err
@@ -66,15 +100,70 @@ func encodeCheckpoint(c Checkpoint) ([]byte, error) {
 	return enc.EncodeAll(b, nil), nil
 }
 
-func decodeCheckpoint(data []byte) (Checkpoint, error) {
+func decompress(data []byte) ([]byte, error) {
 	dec, err := zstd.NewReader(nil)
 	if err != nil {
-		return Checkpoint{}, err
+		return nil, err
 	}
 	defer dec.Close()
 	raw, err := dec.DecodeAll(data, nil)
 	if err != nil {
-		return Checkpoint{}, fmt.Errorf("%w: %w", errCheckpointFormat, err)
+		return nil, fmt.Errorf("%w: %w", errCheckpointFormat, err)
+	}
+	return raw, nil
+}
+
+// encodeCovering serialises the covering-origin table shared by all partitions
+// (every snapshot prefix, its origin and how many full-table peers saw it), saved
+// once per snapshot.
+func encodeCovering(t *prefixtable.Table[coverEntry], snapshotTime time.Time) ([]byte, error) {
+	b := make([]byte, 0, t.Len()*14+32)
+	b = binary.AppendUvarint(b, checkpointVersion)
+	b = binary.AppendVarint(b, snapshotTime.UnixNano())
+	b = binary.AppendUvarint(b, uint64(t.Len())) //nolint:gosec // non-negative
+	for p, e := range t.All() {
+		b = appendBytes(b, p.Addr().AsSlice())
+		b = append(b, byte(p.Bits())) //nolint:gosec // 0..128
+		b = binary.AppendUvarint(b, uint64(e.origin))
+		b = binary.AppendUvarint(b, uint64(e.peers))
+	}
+	return compress(b)
+}
+
+func decodeCovering(data []byte) (*prefixtable.Table[coverEntry], time.Time, error) {
+	raw, err := decompress(data)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	r := reader{b: raw}
+	if v := r.uvarint(); v != checkpointVersion {
+		return nil, time.Time{}, fmt.Errorf("%w: version %d", errCheckpointFormat, v)
+	}
+	snapshot := time.Unix(0, r.varint()).UTC()
+	n := r.uvarint()
+	if n > uint64(len(raw)) {
+		return nil, time.Time{}, errCheckpointFormat
+	}
+	t := prefixtable.New[coverEntry]()
+	for range n {
+		addr, _ := netip.AddrFromSlice(r.bytes())
+		bits := int(r.byte())
+		e := coverEntry{origin: uint32(r.uvarint()), peers: uint32(r.uvarint())} //nolint:gosec // written from uint32s
+		if r.err != nil {
+			break
+		}
+		t.Insert(netip.PrefixFrom(addr, bits), e)
+	}
+	if r.err != nil || len(r.b) != 0 {
+		return nil, time.Time{}, errCheckpointFormat
+	}
+	return t, snapshot, nil
+}
+
+func decodeCheckpoint(data []byte) (Checkpoint, error) {
+	raw, err := decompress(data)
+	if err != nil {
+		return Checkpoint{}, err
 	}
 	r := reader{b: raw}
 	if v := r.uvarint(); v != checkpointVersion {
@@ -124,6 +213,40 @@ func decodeCheckpoint(data []byte) (Checkpoint, error) {
 		}
 	}
 	p.bits = r.words(nPrefixes * 2 * p.words)
+
+	validID := func(v uint64) (uint32, bool) {
+		if v >= uint64(nPrefixes) { //nolint:gosec // non-negative
+			r.fail()
+			return 0, false
+		}
+		return uint32(v), true //nolint:gosec // < nPrefixes
+	}
+	for n := r.uvarint(); n > 0 && r.err == nil; n-- {
+		id, ok := validID(r.uvarint())
+		for k := r.uvarint(); ok && k > 0 && r.err == nil; k-- {
+			p.known[id] = append(p.known[id], uint32(r.uvarint())) //nolint:gosec // written from a uint32
+		}
+	}
+	for n := r.uvarint(); n > 0 && r.err == nil; n-- {
+		id, ok := validID(r.uvarint())
+		addr, _ := netip.AddrFromSlice(r.bytes())
+		if bits := int(r.byte()); ok {
+			p.cover[id] = netip.PrefixFrom(addr, bits)
+		}
+	}
+	for n := r.uvarint(); n > 0 && r.err == nil; n-- {
+		id, ok := validID(r.uvarint())
+		for k := r.uvarint(); ok && k > 0 && r.err == nil; k-- {
+			a := &altOrigin{asn: uint32(r.uvarint())} //nolint:gosec // written from a uint32
+			a.inPath, a.status = r.bool(), status(r.byte())
+			a.since, a.startedAt = r.varint(), r.varint()
+			a.peers = r.words(p.words)
+			p.alt[id] = append(p.alt[id], a)
+			if a.status != statusNormal {
+				p.altWatch[a] = id
+			}
+		}
+	}
 	if r.err != nil || len(r.b) != 0 {
 		return Checkpoint{}, errCheckpointFormat
 	}
@@ -259,4 +382,36 @@ func (s *CheckpointStore) Load(ctx context.Context, partition int32) (Checkpoint
 		return Checkpoint{}, false, err
 	}
 	return c, true, nil
+}
+
+// coveringPartition is the row of detector.checkpoints that holds the covering
+// table shared by all partitions.
+const coveringPartition = -1
+
+// SaveCovering stores the covering-origin table built from a snapshot.
+func (s *CheckpointStore) SaveCovering(ctx context.Context, snapshotTime time.Time, data []byte) error {
+	return s.Save(ctx, coveringPartition, 0, snapshotTime, data)
+}
+
+// LoadCovering returns the stored covering-origin table and the snapshot it came
+// from, or ok=false when there is none in the current format.
+func (s *CheckpointStore) LoadCovering(ctx context.Context) (*prefixtable.Table[coverEntry], time.Time, bool, error) {
+	var (
+		version int
+		data    []byte
+	)
+	err := s.pool.QueryRow(ctx,
+		`SELECT format_version, state FROM detector.checkpoints WHERE topic = $1 AND partition = $2`,
+		s.topic, coveringPartition).Scan(&version, &data)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && version != checkpointVersion) {
+		return nil, time.Time{}, false, nil
+	}
+	if err != nil {
+		return nil, time.Time{}, false, err
+	}
+	t, snapshot, err := decodeCovering(data)
+	if err != nil {
+		return nil, time.Time{}, false, err
+	}
+	return t, snapshot, true, nil
 }

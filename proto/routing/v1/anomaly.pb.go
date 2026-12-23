@@ -29,6 +29,11 @@ const (
 	AnomalyKind_ANOMALY_KIND_UNSPECIFIED AnomalyKind = 0
 	// Most of the peers that normally see the prefix no longer do.
 	AnomalyKind_ANOMALY_KIND_VISIBILITY_LOSS AnomalyKind = 1
+	// A network other than the usual origin announces the prefix, and many peers use that route.
+	AnomalyKind_ANOMALY_KIND_ORIGIN_CHANGE AnomalyKind = 2
+	// A new, more specific prefix inside another network's block is announced by a
+	// different origin. Routers prefer more specific routes, so it can attract that traffic.
+	AnomalyKind_ANOMALY_KIND_SUBPREFIX_ORIGIN AnomalyKind = 3
 )
 
 // Enum value maps for AnomalyKind.
@@ -36,10 +41,14 @@ var (
 	AnomalyKind_name = map[int32]string{
 		0: "ANOMALY_KIND_UNSPECIFIED",
 		1: "ANOMALY_KIND_VISIBILITY_LOSS",
+		2: "ANOMALY_KIND_ORIGIN_CHANGE",
+		3: "ANOMALY_KIND_SUBPREFIX_ORIGIN",
 	}
 	AnomalyKind_value = map[string]int32{
-		"ANOMALY_KIND_UNSPECIFIED":     0,
-		"ANOMALY_KIND_VISIBILITY_LOSS": 1,
+		"ANOMALY_KIND_UNSPECIFIED":      0,
+		"ANOMALY_KIND_VISIBILITY_LOSS":  1,
+		"ANOMALY_KIND_ORIGIN_CHANGE":    2,
+		"ANOMALY_KIND_SUBPREFIX_ORIGIN": 3,
 	}
 )
 
@@ -68,6 +77,66 @@ func (x AnomalyKind) Number() protoreflect.EnumNumber {
 // Deprecated: Use AnomalyKind.Descriptor instead.
 func (AnomalyKind) EnumDescriptor() ([]byte, []int) {
 	return file_routing_v1_anomaly_proto_rawDescGZIP(), []int{0}
+}
+
+// RpkiState is the RPKI route origin validation result (RFC 6811).
+type RpkiState int32
+
+const (
+	RpkiState_RPKI_STATE_UNSPECIFIED RpkiState = 0
+	// No validated RPKI data available yet (the validator is still syncing).
+	RpkiState_RPKI_STATE_UNKNOWN RpkiState = 1
+	// An RPKI record authorises this origin for this prefix.
+	RpkiState_RPKI_STATE_VALID RpkiState = 2
+	// RPKI records cover the prefix, but none authorises this origin and length.
+	RpkiState_RPKI_STATE_INVALID RpkiState = 3
+	// No RPKI record covers the prefix.
+	RpkiState_RPKI_STATE_NOT_FOUND RpkiState = 4
+)
+
+// Enum value maps for RpkiState.
+var (
+	RpkiState_name = map[int32]string{
+		0: "RPKI_STATE_UNSPECIFIED",
+		1: "RPKI_STATE_UNKNOWN",
+		2: "RPKI_STATE_VALID",
+		3: "RPKI_STATE_INVALID",
+		4: "RPKI_STATE_NOT_FOUND",
+	}
+	RpkiState_value = map[string]int32{
+		"RPKI_STATE_UNSPECIFIED": 0,
+		"RPKI_STATE_UNKNOWN":     1,
+		"RPKI_STATE_VALID":       2,
+		"RPKI_STATE_INVALID":     3,
+		"RPKI_STATE_NOT_FOUND":   4,
+	}
+)
+
+func (x RpkiState) Enum() *RpkiState {
+	p := new(RpkiState)
+	*p = x
+	return p
+}
+
+func (x RpkiState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (RpkiState) Descriptor() protoreflect.EnumDescriptor {
+	return file_routing_v1_anomaly_proto_enumTypes[1].Descriptor()
+}
+
+func (RpkiState) Type() protoreflect.EnumType {
+	return &file_routing_v1_anomaly_proto_enumTypes[1]
+}
+
+func (x RpkiState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use RpkiState.Descriptor instead.
+func (RpkiState) EnumDescriptor() ([]byte, []int) {
+	return file_routing_v1_anomaly_proto_rawDescGZIP(), []int{1}
 }
 
 // AnomalyPhase says whether the anomaly began or ended.
@@ -104,11 +173,11 @@ func (x AnomalyPhase) String() string {
 }
 
 func (AnomalyPhase) Descriptor() protoreflect.EnumDescriptor {
-	return file_routing_v1_anomaly_proto_enumTypes[1].Descriptor()
+	return file_routing_v1_anomaly_proto_enumTypes[2].Descriptor()
 }
 
 func (AnomalyPhase) Type() protoreflect.EnumType {
-	return &file_routing_v1_anomaly_proto_enumTypes[1]
+	return &file_routing_v1_anomaly_proto_enumTypes[2]
 }
 
 func (x AnomalyPhase) Number() protoreflect.EnumNumber {
@@ -117,7 +186,7 @@ func (x AnomalyPhase) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AnomalyPhase.Descriptor instead.
 func (AnomalyPhase) EnumDescriptor() ([]byte, []int) {
-	return file_routing_v1_anomaly_proto_rawDescGZIP(), []int{1}
+	return file_routing_v1_anomaly_proto_rawDescGZIP(), []int{2}
 }
 
 // Anomaly is one record on the routing.anomalies topic: the start or end of an
@@ -144,6 +213,7 @@ type Anomaly struct {
 	// Types that are valid to be assigned to Evidence:
 	//
 	//	*Anomaly_Visibility
+	//	*Anomaly_Origin
 	Evidence      isAnomaly_Evidence `protobuf_oneof:"evidence"`
 	Provenance    *Provenance        `protobuf:"bytes,20,opt,name=provenance,proto3" json:"provenance,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -245,6 +315,15 @@ func (x *Anomaly) GetVisibility() *VisibilityEvidence {
 	return nil
 }
 
+func (x *Anomaly) GetOrigin() *OriginEvidence {
+	if x != nil {
+		if x, ok := x.Evidence.(*Anomaly_Origin); ok {
+			return x.Origin
+		}
+	}
+	return nil
+}
+
 func (x *Anomaly) GetProvenance() *Provenance {
 	if x != nil {
 		return x.Provenance
@@ -260,7 +339,118 @@ type Anomaly_Visibility struct {
 	Visibility *VisibilityEvidence `protobuf:"bytes,10,opt,name=visibility,proto3,oneof"`
 }
 
+type Anomaly_Origin struct {
+	Origin *OriginEvidence `protobuf:"bytes,11,opt,name=origin,proto3,oneof"`
+}
+
 func (*Anomaly_Visibility) isAnomaly_Evidence() {}
+
+func (*Anomaly_Origin) isAnomaly_Evidence() {}
+
+// OriginEvidence describes an announcement by an unexpected origin. Two common,
+// legitimate cases never produce an anomaly, and these fields show both checks:
+// the new origin is RPKI-valid for the prefix (authorised by the address holder),
+// or the expected origin appears in the route's AS path (the new origin is a
+// customer reaching the Internet through it).
+type OriginEvidence struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The origin the prefix normally has (for sub-prefixes: the covering prefix's origin).
+	ExpectedOrigin uint32 `protobuf:"varint,1,opt,name=expected_origin,json=expectedOrigin,proto3" json:"expected_origin,omitempty"`
+	// The unexpected origin.
+	NewOrigin uint32 `protobuf:"varint,2,opt,name=new_origin,json=newOrigin,proto3" json:"new_origin,omitempty"`
+	// Full-table peers (with sessions up) using the route with the new origin.
+	PeersWithNewOrigin uint32 `protobuf:"varint,3,opt,name=peers_with_new_origin,json=peersWithNewOrigin,proto3" json:"peers_with_new_origin,omitempty"`
+	// Peers the share is measured against: the prefix's baseline peers, or for a
+	// sub-prefix all full-table peers of the address family.
+	PeersConsidered uint32 `protobuf:"varint,4,opt,name=peers_considered,json=peersConsidered,proto3" json:"peers_considered,omitempty"`
+	// RPKI validation of the new origin for this prefix.
+	Rpki RpkiState `protobuf:"varint,5,opt,name=rpki,proto3,enum=routing.v1.RpkiState" json:"rpki,omitempty"`
+	// Whether the expected origin appeared in an AS path with the new origin.
+	ExpectedOriginInPath bool `protobuf:"varint,6,opt,name=expected_origin_in_path,json=expectedOriginInPath,proto3" json:"expected_origin_in_path,omitempty"`
+	// For sub-prefixes: the registered, less specific prefix it falls inside.
+	CoveringPrefix string `protobuf:"bytes,7,opt,name=covering_prefix,json=coveringPrefix,proto3" json:"covering_prefix,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *OriginEvidence) Reset() {
+	*x = OriginEvidence{}
+	mi := &file_routing_v1_anomaly_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OriginEvidence) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OriginEvidence) ProtoMessage() {}
+
+func (x *OriginEvidence) ProtoReflect() protoreflect.Message {
+	mi := &file_routing_v1_anomaly_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OriginEvidence.ProtoReflect.Descriptor instead.
+func (*OriginEvidence) Descriptor() ([]byte, []int) {
+	return file_routing_v1_anomaly_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *OriginEvidence) GetExpectedOrigin() uint32 {
+	if x != nil {
+		return x.ExpectedOrigin
+	}
+	return 0
+}
+
+func (x *OriginEvidence) GetNewOrigin() uint32 {
+	if x != nil {
+		return x.NewOrigin
+	}
+	return 0
+}
+
+func (x *OriginEvidence) GetPeersWithNewOrigin() uint32 {
+	if x != nil {
+		return x.PeersWithNewOrigin
+	}
+	return 0
+}
+
+func (x *OriginEvidence) GetPeersConsidered() uint32 {
+	if x != nil {
+		return x.PeersConsidered
+	}
+	return 0
+}
+
+func (x *OriginEvidence) GetRpki() RpkiState {
+	if x != nil {
+		return x.Rpki
+	}
+	return RpkiState_RPKI_STATE_UNSPECIFIED
+}
+
+func (x *OriginEvidence) GetExpectedOriginInPath() bool {
+	if x != nil {
+		return x.ExpectedOriginInPath
+	}
+	return false
+}
+
+func (x *OriginEvidence) GetCoveringPrefix() string {
+	if x != nil {
+		return x.CoveringPrefix
+	}
+	return ""
+}
 
 // VisibilityEvidence compares how many full-table peers see the prefix now with
 // how many saw it in the baseline, counting only peers whose sessions are up.
@@ -274,7 +464,7 @@ type VisibilityEvidence struct {
 
 func (x *VisibilityEvidence) Reset() {
 	*x = VisibilityEvidence{}
-	mi := &file_routing_v1_anomaly_proto_msgTypes[1]
+	mi := &file_routing_v1_anomaly_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -286,7 +476,7 @@ func (x *VisibilityEvidence) String() string {
 func (*VisibilityEvidence) ProtoMessage() {}
 
 func (x *VisibilityEvidence) ProtoReflect() protoreflect.Message {
-	mi := &file_routing_v1_anomaly_proto_msgTypes[1]
+	mi := &file_routing_v1_anomaly_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -299,7 +489,7 @@ func (x *VisibilityEvidence) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VisibilityEvidence.ProtoReflect.Descriptor instead.
 func (*VisibilityEvidence) Descriptor() ([]byte, []int) {
-	return file_routing_v1_anomaly_proto_rawDescGZIP(), []int{1}
+	return file_routing_v1_anomaly_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *VisibilityEvidence) GetBaselinePeers() uint32 {
@@ -334,13 +524,18 @@ type Provenance struct {
 	// Position in routing.normalized of the event that confirmed the change.
 	SourcePartition int32 `protobuf:"varint,8,opt,name=source_partition,json=sourcePartition,proto3" json:"source_partition,omitempty"`
 	SourceOffset    int64 `protobuf:"varint,9,opt,name=source_offset,json=sourceOffset,proto3" json:"source_offset,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// When the RPKI data used for validation was generated; unset if none was available.
+	RpkiDataTime *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=rpki_data_time,json=rpkiDataTime,proto3" json:"rpki_data_time,omitempty"`
+	// Thresholds for origin anomalies.
+	OriginMinPeers uint32  `protobuf:"varint,11,opt,name=origin_min_peers,json=originMinPeers,proto3" json:"origin_min_peers,omitempty"`
+	OriginShare    float64 `protobuf:"fixed64,12,opt,name=origin_share,json=originShare,proto3" json:"origin_share,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Provenance) Reset() {
 	*x = Provenance{}
-	mi := &file_routing_v1_anomaly_proto_msgTypes[2]
+	mi := &file_routing_v1_anomaly_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -352,7 +547,7 @@ func (x *Provenance) String() string {
 func (*Provenance) ProtoMessage() {}
 
 func (x *Provenance) ProtoReflect() protoreflect.Message {
-	mi := &file_routing_v1_anomaly_proto_msgTypes[2]
+	mi := &file_routing_v1_anomaly_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -365,7 +560,7 @@ func (x *Provenance) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Provenance.ProtoReflect.Descriptor instead.
 func (*Provenance) Descriptor() ([]byte, []int) {
-	return file_routing_v1_anomaly_proto_rawDescGZIP(), []int{2}
+	return file_routing_v1_anomaly_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Provenance) GetSnapshotTime() *timestamppb.Timestamp {
@@ -431,12 +626,33 @@ func (x *Provenance) GetSourceOffset() int64 {
 	return 0
 }
 
+func (x *Provenance) GetRpkiDataTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.RpkiDataTime
+	}
+	return nil
+}
+
+func (x *Provenance) GetOriginMinPeers() uint32 {
+	if x != nil {
+		return x.OriginMinPeers
+	}
+	return 0
+}
+
+func (x *Provenance) GetOriginShare() float64 {
+	if x != nil {
+		return x.OriginShare
+	}
+	return 0
+}
+
 var File_routing_v1_anomaly_proto protoreflect.FileDescriptor
 
 const file_routing_v1_anomaly_proto_rawDesc = "" +
 	"\n" +
 	"\x18routing/v1/anomaly.proto\x12\n" +
-	"routing.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xba\x03\n" +
+	"routing.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xf0\x03\n" +
 	"\aAnomaly\x12\x1d\n" +
 	"\n" +
 	"anomaly_id\x18\x01 \x01(\tR\tanomalyId\x12+\n" +
@@ -452,15 +668,25 @@ const file_routing_v1_anomaly_proto_rawDesc = "" +
 	"\n" +
 	"visibility\x18\n" +
 	" \x01(\v2\x1e.routing.v1.VisibilityEvidenceH\x00R\n" +
-	"visibility\x126\n" +
+	"visibility\x124\n" +
+	"\x06origin\x18\v \x01(\v2\x1a.routing.v1.OriginEvidenceH\x00R\x06origin\x126\n" +
 	"\n" +
 	"provenance\x18\x14 \x01(\v2\x16.routing.v1.ProvenanceR\n" +
 	"provenanceB\n" +
 	"\n" +
-	"\bevidence\"`\n" +
+	"\bevidence\"\xc1\x02\n" +
+	"\x0eOriginEvidence\x12'\n" +
+	"\x0fexpected_origin\x18\x01 \x01(\rR\x0eexpectedOrigin\x12\x1d\n" +
+	"\n" +
+	"new_origin\x18\x02 \x01(\rR\tnewOrigin\x121\n" +
+	"\x15peers_with_new_origin\x18\x03 \x01(\rR\x12peersWithNewOrigin\x12)\n" +
+	"\x10peers_considered\x18\x04 \x01(\rR\x0fpeersConsidered\x12)\n" +
+	"\x04rpki\x18\x05 \x01(\x0e2\x15.routing.v1.RpkiStateR\x04rpki\x125\n" +
+	"\x17expected_origin_in_path\x18\x06 \x01(\bR\x14expectedOriginInPath\x12'\n" +
+	"\x0fcovering_prefix\x18\a \x01(\tR\x0ecoveringPrefix\"`\n" +
 	"\x12VisibilityEvidence\x12%\n" +
 	"\x0ebaseline_peers\x18\x01 \x01(\rR\rbaselinePeers\x12#\n" +
-	"\rvisible_peers\x18\x02 \x01(\rR\fvisiblePeers\"\xf6\x02\n" +
+	"\rvisible_peers\x18\x02 \x01(\rR\fvisiblePeers\"\x85\x04\n" +
 	"\n" +
 	"Provenance\x12?\n" +
 	"\rsnapshot_time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\fsnapshotTime\x12!\n" +
@@ -473,10 +699,22 @@ const file_routing_v1_anomaly_proto_rawDesc = "" +
 	"\n" +
 	"warming_up\x18\a \x01(\bR\twarmingUp\x12)\n" +
 	"\x10source_partition\x18\b \x01(\x05R\x0fsourcePartition\x12#\n" +
-	"\rsource_offset\x18\t \x01(\x03R\fsourceOffset*M\n" +
+	"\rsource_offset\x18\t \x01(\x03R\fsourceOffset\x12@\n" +
+	"\x0erpki_data_time\x18\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\frpkiDataTime\x12(\n" +
+	"\x10origin_min_peers\x18\v \x01(\rR\x0eoriginMinPeers\x12!\n" +
+	"\forigin_share\x18\f \x01(\x01R\voriginShare*\x90\x01\n" +
 	"\vAnomalyKind\x12\x1c\n" +
 	"\x18ANOMALY_KIND_UNSPECIFIED\x10\x00\x12 \n" +
-	"\x1cANOMALY_KIND_VISIBILITY_LOSS\x10\x01*a\n" +
+	"\x1cANOMALY_KIND_VISIBILITY_LOSS\x10\x01\x12\x1e\n" +
+	"\x1aANOMALY_KIND_ORIGIN_CHANGE\x10\x02\x12!\n" +
+	"\x1dANOMALY_KIND_SUBPREFIX_ORIGIN\x10\x03*\x87\x01\n" +
+	"\tRpkiState\x12\x1a\n" +
+	"\x16RPKI_STATE_UNSPECIFIED\x10\x00\x12\x16\n" +
+	"\x12RPKI_STATE_UNKNOWN\x10\x01\x12\x14\n" +
+	"\x10RPKI_STATE_VALID\x10\x02\x12\x16\n" +
+	"\x12RPKI_STATE_INVALID\x10\x03\x12\x18\n" +
+	"\x14RPKI_STATE_NOT_FOUND\x10\x04*a\n" +
 	"\fAnomalyPhase\x12\x1d\n" +
 	"\x19ANOMALY_PHASE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15ANOMALY_PHASE_STARTED\x10\x01\x12\x17\n" +
@@ -494,29 +732,34 @@ func file_routing_v1_anomaly_proto_rawDescGZIP() []byte {
 	return file_routing_v1_anomaly_proto_rawDescData
 }
 
-var file_routing_v1_anomaly_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_routing_v1_anomaly_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_routing_v1_anomaly_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_routing_v1_anomaly_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_routing_v1_anomaly_proto_goTypes = []any{
 	(AnomalyKind)(0),              // 0: routing.v1.AnomalyKind
-	(AnomalyPhase)(0),             // 1: routing.v1.AnomalyPhase
-	(*Anomaly)(nil),               // 2: routing.v1.Anomaly
-	(*VisibilityEvidence)(nil),    // 3: routing.v1.VisibilityEvidence
-	(*Provenance)(nil),            // 4: routing.v1.Provenance
-	(*timestamppb.Timestamp)(nil), // 5: google.protobuf.Timestamp
+	(RpkiState)(0),                // 1: routing.v1.RpkiState
+	(AnomalyPhase)(0),             // 2: routing.v1.AnomalyPhase
+	(*Anomaly)(nil),               // 3: routing.v1.Anomaly
+	(*OriginEvidence)(nil),        // 4: routing.v1.OriginEvidence
+	(*VisibilityEvidence)(nil),    // 5: routing.v1.VisibilityEvidence
+	(*Provenance)(nil),            // 6: routing.v1.Provenance
+	(*timestamppb.Timestamp)(nil), // 7: google.protobuf.Timestamp
 }
 var file_routing_v1_anomaly_proto_depIdxs = []int32{
-	0, // 0: routing.v1.Anomaly.kind:type_name -> routing.v1.AnomalyKind
-	1, // 1: routing.v1.Anomaly.phase:type_name -> routing.v1.AnomalyPhase
-	5, // 2: routing.v1.Anomaly.started_at:type_name -> google.protobuf.Timestamp
-	5, // 3: routing.v1.Anomaly.observed_at:type_name -> google.protobuf.Timestamp
-	3, // 4: routing.v1.Anomaly.visibility:type_name -> routing.v1.VisibilityEvidence
-	4, // 5: routing.v1.Anomaly.provenance:type_name -> routing.v1.Provenance
-	5, // 6: routing.v1.Provenance.snapshot_time:type_name -> google.protobuf.Timestamp
-	7, // [7:7] is the sub-list for method output_type
-	7, // [7:7] is the sub-list for method input_type
-	7, // [7:7] is the sub-list for extension type_name
-	7, // [7:7] is the sub-list for extension extendee
-	0, // [0:7] is the sub-list for field type_name
+	0,  // 0: routing.v1.Anomaly.kind:type_name -> routing.v1.AnomalyKind
+	2,  // 1: routing.v1.Anomaly.phase:type_name -> routing.v1.AnomalyPhase
+	7,  // 2: routing.v1.Anomaly.started_at:type_name -> google.protobuf.Timestamp
+	7,  // 3: routing.v1.Anomaly.observed_at:type_name -> google.protobuf.Timestamp
+	5,  // 4: routing.v1.Anomaly.visibility:type_name -> routing.v1.VisibilityEvidence
+	4,  // 5: routing.v1.Anomaly.origin:type_name -> routing.v1.OriginEvidence
+	6,  // 6: routing.v1.Anomaly.provenance:type_name -> routing.v1.Provenance
+	1,  // 7: routing.v1.OriginEvidence.rpki:type_name -> routing.v1.RpkiState
+	7,  // 8: routing.v1.Provenance.snapshot_time:type_name -> google.protobuf.Timestamp
+	7,  // 9: routing.v1.Provenance.rpki_data_time:type_name -> google.protobuf.Timestamp
+	10, // [10:10] is the sub-list for method output_type
+	10, // [10:10] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_routing_v1_anomaly_proto_init() }
@@ -526,14 +769,15 @@ func file_routing_v1_anomaly_proto_init() {
 	}
 	file_routing_v1_anomaly_proto_msgTypes[0].OneofWrappers = []any{
 		(*Anomaly_Visibility)(nil),
+		(*Anomaly_Origin)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_routing_v1_anomaly_proto_rawDesc), len(file_routing_v1_anomaly_proto_rawDesc)),
-			NumEnums:      2,
-			NumMessages:   3,
+			NumEnums:      3,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

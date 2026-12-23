@@ -43,6 +43,14 @@ In Kubernetes the same rules apply through the pod security context: `runAsNonRo
 | Credentials | Passwords come from environment variables (local development values are clearly marked and overridable; Kubernetes Secrets in production) and are never logged — connection errors omit the URL |
 | PostgreSQL container | Runs as the image's non-root `postgres` user with a read-only filesystem, all capabilities dropped and `no-new-privileges` |
 
+### Third-party services
+
+| Control | Implementation |
+|---|---|
+| RPKI validation | Delegated to Routinator (NLnet Labs), a dedicated, widely deployed validator, rather than implemented in this codebase; image pinned by digest |
+| Routinator container | Runs as the image's non-root user with a read-only filesystem, all capabilities dropped and `no-new-privileges`; writable only on its cache volume and `/tmp`; serves HTTP inside the compose network only (no published port) |
+| Validator unavailable | The detector never blocks on RPKI: until validated data is available, origins are reported as RPKI `UNKNOWN`; a failed refresh keeps the previous data |
+
 ### Supply chain
 
 | Control | Implementation |

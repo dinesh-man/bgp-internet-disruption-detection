@@ -33,7 +33,9 @@ type Config struct {
 	CheckpointInterval time.Duration // CHECKPOINT_INTERVAL
 	BuildWorkers       int           // BUILD_WORKERS: snapshot files read in parallel
 	FullTableRatio     float64       // FULL_TABLE_RATIO: share of the largest table a full-table peer must see
-	Thresholds         Thresholds    // MIN_BASELINE_PEERS, LOSS_RATIO, RECOVERY_RATIO, HOLD
+	Thresholds         Thresholds    // MIN_BASELINE_PEERS, LOSS_RATIO, RECOVERY_RATIO, HOLD, ORIGIN_MIN_PEERS, ORIGIN_SHARE
+	RPKIURL            string        // RPKI_URL: Routinator CSV export; empty disables RPKI validation
+	RPKIRefresh        time.Duration // RPKI_REFRESH
 	HTTPAddr           string        // HTTP_ADDR
 	LogLevel           slog.Level    // LOG_LEVEL
 	ShutdownTimeout    time.Duration // SHUTDOWN_TIMEOUT
@@ -60,7 +62,11 @@ func LoadConfig() (Config, error) {
 			LossRatio:        platform.Lookup(l, "LOSS_RATIO", 0.5, platform.Float),
 			RecoveryRatio:    platform.Lookup(l, "RECOVERY_RATIO", 0.8, platform.Float),
 			Hold:             platform.Lookup(l, "HOLD", 60*time.Second, platform.Duration),
+			OriginMinPeers:   platform.Lookup(l, "ORIGIN_MIN_PEERS", 10, platform.Int),
+			OriginShare:      platform.Lookup(l, "ORIGIN_SHARE", 0.2, platform.Float),
 		},
+		RPKIURL:         platform.Lookup(l, "RPKI_URL", "http://routinator:8323/csv", platform.String),
+		RPKIRefresh:     platform.Lookup(l, "RPKI_REFRESH", 10*time.Minute, platform.Duration),
 		HTTPAddr:        platform.Lookup(l, "HTTP_ADDR", ":8080", platform.String),
 		LogLevel:        platform.Lookup(l, "LOG_LEVEL", slog.LevelInfo, platform.LogLevel),
 		ShutdownTimeout: platform.Lookup(l, "SHUTDOWN_TIMEOUT", 30*time.Second, platform.Duration),
@@ -94,6 +100,12 @@ func (c Config) Validate() error {
 	}
 	if t.MinBaselinePeers < 1 || t.Hold < 0 {
 		errs = append(errs, errors.New("MIN_BASELINE_PEERS must be positive and HOLD not negative"))
+	}
+	if t.OriginMinPeers < 1 || t.OriginShare <= 0 || t.OriginShare > 1 {
+		errs = append(errs, errors.New("ORIGIN_MIN_PEERS must be positive and ORIGIN_SHARE in (0, 1]"))
+	}
+	if c.RPKIRefresh <= 0 {
+		errs = append(errs, errors.New("RPKI_REFRESH must be positive"))
 	}
 	if c.FullTableRatio <= 0 || c.FullTableRatio > 1 {
 		errs = append(errs, errors.New("FULL_TABLE_RATIO must be in (0, 1]"))

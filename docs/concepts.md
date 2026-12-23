@@ -96,7 +96,17 @@ You are at home on Airtel fibre and open YouTube.
 - **What happened:** another network, say `AS64511`, by mistake or deliberately announces *"send `203.0.113.0/24` to me"*, and part of the world believes it.
 - **What BGP shows:** the same prefix with a **different origin network**.
 - **What the pipeline does:** the detector flags an **origin change** and checks RPKI → **invalid**, because `AS64511` is not authorised. Report: *"Possible hijack or misconfiguration: prefix of AS64500 announced by unauthorised AS64511, seen by 40% of peers."*
+- **A sneakier variant — a sub-prefix:** instead of the whole `203.0.112.0/22`, `AS64511` announces a smaller piece, `203.0.114.0/24`. Routers always prefer the most specific route, so traffic for that piece goes to `AS64511` everywhere the announcement is accepted. The detector flags a **sub-prefix announced by a different origin** than the block it falls inside.
 - **What this solves:** separating a legitimate routing change from a suspicious one, backed by cryptographically signed authorisation data.
+
+**Two legitimate cases are never reported** (each anomaly records the result of both checks):
+
+| Case | Example | Why it is normal |
+|---|---|---|
+| **RPKI says the new origin is authorised** | The address holder published *"AS64511 may announce `203.0.114.0/24`"* | The owner of the addresses signed off on it — for example a new provider, or a DDoS-protection service announcing on the owner's behalf |
+| **The usual origin appears in the route's path** | Path `3356 64500 64511`: the route to `AS64511` passes through `AS64500` | `AS64511` is a customer of `AS64500` and reaches the Internet through it — ISPs announce their customers' blocks like this all the time |
+
+Everything else is reported with its RPKI result as evidence: **invalid** (a rule exists and this network breaks it — strong evidence of a hijack or mistake), **not found** (no rule published, as for about half the Internet — unconfirmed) or **unknown** (the validator was still syncing).
 
 ### Scenario C — a fibre cut or power failure in your area
 

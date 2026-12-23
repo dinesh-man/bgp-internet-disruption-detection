@@ -12,6 +12,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/prefixtable"
 )
 
 // Refdata is an immutable, in-memory snapshot of the reference data. A new snapshot
@@ -19,7 +21,7 @@ import (
 type Refdata struct {
 	Version  int64 // id of the latest refdata.load_runs row included
 	LoadedAt time.Time
-	blocks   *prefixTable[string] // prefix -> registered country
+	blocks   *prefixtable.Table[string] // prefix -> registered country
 	networks map[uint32]network
 }
 
@@ -34,7 +36,7 @@ func (r *Refdata) prefixCountry(p netip.Prefix) (string, bool) {
 	if r == nil {
 		return "", false
 	}
-	return r.blocks.lookup(p)
+	return r.blocks.Longest(p)
 }
 
 func (r *Refdata) network(asn uint32) (network, bool) {
@@ -132,16 +134,16 @@ func (s *RefdataStore) reloadIfNewer(ctx context.Context) error {
 
 	s.metrics.RefdataVersion.Set(float64(version))
 	s.metrics.RefdataLoaded.Set(float64(r.LoadedAt.Unix()))
-	s.metrics.RefdataEntries.WithLabelValues("address_blocks").Set(float64(r.blocks.len()))
+	s.metrics.RefdataEntries.WithLabelValues("address_blocks").Set(float64(r.blocks.Len()))
 	s.metrics.RefdataEntries.WithLabelValues("networks").Set(float64(len(r.networks)))
 	s.log.Info("reference data loaded", "refdata_version", version,
-		"address_blocks", r.blocks.len(), "networks", len(r.networks),
+		"address_blocks", r.blocks.Len(), "networks", len(r.networks),
 		"duration", time.Since(started).Round(time.Millisecond).String())
 	return nil
 }
 
 func load(ctx context.Context, tx pgx.Tx, version int64) (*Refdata, error) {
-	r := &Refdata{Version: version, LoadedAt: time.Now().UTC(), blocks: newPrefixTable[string](), networks: map[uint32]network{}}
+	r := &Refdata{Version: version, LoadedAt: time.Now().UTC(), blocks: prefixtable.New[string](), networks: map[uint32]network{}}
 
 	rows, err := tx.Query(ctx, `SELECT prefix, country FROM refdata.address_blocks`)
 	if err != nil {
@@ -152,7 +154,7 @@ func load(ctx context.Context, tx pgx.Tx, version int64) (*Refdata, error) {
 		country string
 	)
 	if _, err := pgx.ForEachRow(rows, []any{&prefix, &country}, func() error {
-		r.blocks.insert(prefix, country)
+		r.blocks.Insert(prefix, country)
 		return nil
 	}); err != nil {
 		return nil, fmt.Errorf("read address_blocks: %w", err)

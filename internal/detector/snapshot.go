@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/mrt"
+	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/prefixtable"
 )
 
 // Snapshots keeps the latest RIS routing table snapshot ("bview") of every
@@ -181,6 +182,13 @@ type built struct {
 	states       map[int32]*partitionState
 	snapshotTime time.Time // the oldest file's snapshot time: replay starts here
 	peers        int
+	covering     *prefixtable.Table[coverEntry]
+}
+
+// coverEntry is a snapshot prefix's origin and how many full-table peers saw it.
+type coverEntry struct {
+	origin uint32
+	peers  uint32
 }
 
 // buildPartitions reads the snapshot files twice: first counting each peer's routes
@@ -249,9 +257,16 @@ func buildPartitions(ctx context.Context, files []SnapshotFile, owned []int32, p
 		mu    sync.Mutex
 		state *partitionState
 	}
+	// The covering table holds every prefix of every partition with its origin and
+	// how many full-table peers saw it, so sub-prefixes can be compared with the
+	// block they fall inside — which usually belongs to another partition.
+	covering := prefixtable.New[coverEntry]()
+	var coverMu sync.Mutex
 	states := make(map[int32]*ownedState, len(owned))
 	for _, p := range owned {
-		states[p] = &ownedState{state: newPartitionState(p, peers, oldest)}
+		st := newPartitionState(p, peers, oldest)
+		st.covering = covering
+		states[p] = &ownedState{state: st}
 	}
 	g, gctx = errgroup.WithContext(ctx)
 	g.SetLimit(workers)
@@ -259,12 +274,28 @@ func buildPartitions(ctx context.Context, files []SnapshotFile, owned []int32, p
 		g.Go(func() error {
 			var key []byte
 			return readSnapshot(gctx, f.path, nil, func(rib mrt.RIB) {
+				fam := family(rib)
+				if origin := firstOrigin(rib); origin != 0 {
+					full := 0
+					for _, r := range rib.Routes {
+						if b := bitOf[i][r.PeerIndex]; b >= 0 && peers.full[fam].has(b) {
+							full++
+						}
+					}
+					coverMu.Lock()
+					e, ok := covering.Get(rib.Prefix)
+					if !ok {
+						e.origin = origin
+					}
+					e.peers = min(e.peers+uint32(full), 1<<16) //nolint:gosec // bounded count
+					covering.Insert(rib.Prefix, e)
+					coverMu.Unlock()
+				}
 				key = rib.Prefix.AppendTo(key[:0])
 				st, ok := states[partitionOf(key, partitions)]
 				if !ok {
 					return
 				}
-				fam := family(rib)
 				st.mu.Lock()
 				for _, r := range rib.Routes {
 					if b := bitOf[i][r.PeerIndex]; b >= 0 && peers.full[fam].has(b) {
@@ -278,11 +309,20 @@ func buildPartitions(ctx context.Context, files []SnapshotFile, owned []int32, p
 	if err := g.Wait(); err != nil {
 		return built{}, err
 	}
-	out := built{states: make(map[int32]*partitionState, len(states)), snapshotTime: oldest, peers: len(keys)}
+	out := built{states: make(map[int32]*partitionState, len(states)), snapshotTime: oldest, peers: len(keys), covering: covering}
 	for p, st := range states {
 		out.states[p] = st.state
 	}
 	return out, nil
+}
+
+func firstOrigin(rib mrt.RIB) uint32 {
+	for _, r := range rib.Routes {
+		if r.OriginASN != 0 {
+			return r.OriginASN
+		}
+	}
+	return 0
 }
 
 func family(rib mrt.RIB) int {

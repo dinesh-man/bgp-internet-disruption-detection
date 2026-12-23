@@ -23,7 +23,7 @@ flowchart LR
 | `routing.raw` | ingestor | normalizer | collector + peer (e.g. `rrc13.ripe.net\|195.208.208.147`) | Original RIS Live JSON message, unchanged | 24 h | **Live** |
 | `routing.normalized` | normalizer | detector | prefix (canonical form); peer state: written to every partition | Protobuf `routing.v1.RoutingEvent` ([contract](../proto/routing/v1/routing_event.proto)) — one route change per prefix, labelled with origin network and registered country, or one peer session change | 24 h | **Live** |
 | `routing.dlq` | normalizer (and later others) | operators / reprocessing | original key | Original bytes + error headers | 7 days | **Live** |
-| `routing.anomalies` | detector | correlator | origin ASN | Protobuf `routing.v1.Anomaly` ([contract](../proto/routing/v1/anomaly.proto)) — start or end of a visibility loss for one prefix, with evidence | 7 days | **Live** |
+| `routing.anomalies` | detector | correlator | origin ASN | Protobuf `routing.v1.Anomaly` ([contract](../proto/routing/v1/anomaly.proto)) — start or end of a visibility loss, origin change or sub-prefix origin for one prefix, with evidence; keyed by the affected (expected) origin | 7 days | **Live** |
 | `incidents.events` | api (transactional outbox) | notifier | incident ID | Protobuf `incident.v1.IncidentEvent` | 7 days | Step 7 |
 
 ## Partitions and retention per environment

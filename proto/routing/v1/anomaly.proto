@@ -29,6 +29,7 @@ message Anomaly {
 
   oneof evidence {
     VisibilityEvidence visibility = 10;
+    OriginEvidence origin = 11;
   }
 
   Provenance provenance = 20;
@@ -39,6 +40,47 @@ enum AnomalyKind {
   ANOMALY_KIND_UNSPECIFIED = 0;
   // Most of the peers that normally see the prefix no longer do.
   ANOMALY_KIND_VISIBILITY_LOSS = 1;
+  // A network other than the usual origin announces the prefix, and many peers use that route.
+  ANOMALY_KIND_ORIGIN_CHANGE = 2;
+  // A new, more specific prefix inside another network's block is announced by a
+  // different origin. Routers prefer more specific routes, so it can attract that traffic.
+  ANOMALY_KIND_SUBPREFIX_ORIGIN = 3;
+}
+
+// OriginEvidence describes an announcement by an unexpected origin. Two common,
+// legitimate cases never produce an anomaly, and these fields show both checks:
+// the new origin is RPKI-valid for the prefix (authorised by the address holder),
+// or the expected origin appears in the route's AS path (the new origin is a
+// customer reaching the Internet through it).
+message OriginEvidence {
+  // The origin the prefix normally has (for sub-prefixes: the covering prefix's origin).
+  uint32 expected_origin = 1;
+  // The unexpected origin.
+  uint32 new_origin = 2;
+  // Full-table peers (with sessions up) using the route with the new origin.
+  uint32 peers_with_new_origin = 3;
+  // Peers the share is measured against: the prefix's baseline peers, or for a
+  // sub-prefix all full-table peers of the address family.
+  uint32 peers_considered = 4;
+  // RPKI validation of the new origin for this prefix.
+  RpkiState rpki = 5;
+  // Whether the expected origin appeared in an AS path with the new origin.
+  bool expected_origin_in_path = 6;
+  // For sub-prefixes: the registered, less specific prefix it falls inside.
+  string covering_prefix = 7;
+}
+
+// RpkiState is the RPKI route origin validation result (RFC 6811).
+enum RpkiState {
+  RPKI_STATE_UNSPECIFIED = 0;
+  // No validated RPKI data available yet (the validator is still syncing).
+  RPKI_STATE_UNKNOWN = 1;
+  // An RPKI record authorises this origin for this prefix.
+  RPKI_STATE_VALID = 2;
+  // RPKI records cover the prefix, but none authorises this origin and length.
+  RPKI_STATE_INVALID = 3;
+  // No RPKI record covers the prefix.
+  RPKI_STATE_NOT_FOUND = 4;
 }
 
 // AnomalyPhase says whether the anomaly began or ended.
@@ -72,4 +114,9 @@ message Provenance {
   // Position in routing.normalized of the event that confirmed the change.
   int32 source_partition = 8;
   int64 source_offset = 9;
+  // When the RPKI data used for validation was generated; unset if none was available.
+  google.protobuf.Timestamp rpki_data_time = 10;
+  // Thresholds for origin anomalies.
+  uint32 origin_min_peers = 11;
+  double origin_share = 12;
 }

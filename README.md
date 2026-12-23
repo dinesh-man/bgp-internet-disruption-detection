@@ -126,7 +126,7 @@ Each program is built into its own container image and scales independently. Ser
 - [x] **Step 2** — `refdata`: country of registration for ~337,000 address blocks and names for ~124,000 networks, validated and loaded atomically into PostgreSQL
 - [x] **Step 3** — `normalizer`: one enriched Protobuf event per prefix (origin network, registered country), canonical prefixes, peer-session events to every partition, dead-letter topic
 - [x] **Step 4a** — `detector`: RIS snapshot bootstrap, per-prefix peer bitsets, peer up/down handling, visibility-loss anomalies, checkpoints in PostgreSQL
-- [ ] **Step 4b** — `detector`: origin changes and RPKI validation (Routinator)
+- [x] **Step 4b** — `detector`: origin changes and sub-prefix announcements by other networks, RPKI validation (Routinator), legitimate cases suppressed
 - [ ] **Step 5** — `correlator`: incidents, evidence, reproducible reports
 - [ ] **Step 6** — Historical replay and validation (e.g. the October 2021 Facebook outage), including filling the detector's first-start gap from RIPE's 5-minute update files — *pipeline complete*
 - [ ] **Step 7** — `api` and `notifier`

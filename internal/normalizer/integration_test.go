@@ -20,6 +20,7 @@ import (
 
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/kafka"
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/postgres"
+	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/prefixtable"
 	routingv1 "github.com/dinesh-man/bgp-internet-disruption-detection/proto/routing/v1"
 )
 
@@ -49,7 +50,7 @@ func TestNormalizePipeline(t *testing.T) {
 	// After the database is recreated, load_runs ids start again from 1; a lower
 	// version must still be picked up.
 	loaded := store.Current().Version
-	store.current.Store(&Refdata{Version: loaded + 1000, blocks: newPrefixTable[string]()})
+	store.current.Store(&Refdata{Version: loaded + 1000, blocks: prefixtable.New[string]()})
 	if err := store.reloadIfNewer(ctx); err != nil || store.Current().Version != loaded {
 		t.Fatalf("reload after reset: version %d, err %v; want %d", store.Current().Version, err, loaded)
 	}

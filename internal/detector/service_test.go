@@ -18,6 +18,7 @@ import (
 
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/kafka"
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/mrt/mrttest"
+	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/prefixtable"
 	routingv1 "github.com/dinesh-man/bgp-internet-disruption-detection/proto/routing/v1"
 )
 
@@ -97,9 +98,9 @@ func TestCheckpointRoundTrip(t *testing.T) {
 	p, keys, prefix := newTestState(20)
 	p.offset, p.warming = 12345, true
 	for i := range 15 {
-		p.withdraw(prefix, keys[i], at(0), testThresholds)
+		p.withdraw(prefix, keys[i], at(0), testRules)
 	}
-	p.advance(at(120), testThresholds, func(transition) {})
+	p.advance(at(120), testRules, func(transition) {})
 	p.peerDown(keys[19])
 
 	data, err := encodeCheckpoint(Checkpoint{partitions: 6, state: p})
@@ -165,6 +166,21 @@ func (f *fakeProducer) Flush(context.Context) error { return nil }
 type memStore struct {
 	mu   sync.Mutex
 	data map[int32][]byte
+}
+
+func (m *memStore) SaveCovering(ctx context.Context, snapshotTime time.Time, data []byte) error {
+	return m.Save(ctx, coveringPartition, 0, snapshotTime, data)
+}
+
+func (m *memStore) LoadCovering(context.Context) (*prefixtable.Table[coverEntry], time.Time, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	data, ok := m.data[coveringPartition]
+	if !ok {
+		return nil, time.Time{}, false, nil
+	}
+	t, snap, err := decodeCovering(data)
+	return t, snap, err == nil, err
 }
 
 func (m *memStore) Save(_ context.Context, p int32, _ int64, _ time.Time, data []byte) error {
@@ -305,5 +321,16 @@ func TestServiceMarksWarmingWhenKafkaLacksHistory(t *testing.T) {
 	}
 	if st := svc.owned[0].state; st == nil || !st.warming {
 		t.Fatalf("want a warming-up state, got %+v", st)
+	}
+}
+
+func TestNotReadyBeforeAssignment(t *testing.T) {
+	svc := NewService(Config{}, 1, &fakeProducer{}, &memStore{data: map[int32][]byte{}}, staticSnapshots{}, NewMetrics(prometheus.NewRegistry()), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if svc.Ready(context.Background()) == nil {
+		t.Fatal("ready before any partition was assigned")
+	}
+	svc.Assigned([]int32{0})
+	if svc.Ready(context.Background()) == nil {
+		t.Fatal("ready while the assigned partition is still loading")
 	}
 }

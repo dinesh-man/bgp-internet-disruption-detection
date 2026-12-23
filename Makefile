@@ -52,8 +52,8 @@ check: fmt-check vet lint vuln proto-lint test-race build ## Everything CI runs
 
 # ---- Host targets: local stack, images and dev container ----
 
-up: ## Build and start the local stack (Kafka, PostgreSQL, topics, logins, migrations, pipeline services)
-	$(COMPOSE) up -d --build kafka kafka-init postgres db-logins migrate $(SERVICES)
+up: ## Build and start the local stack (Kafka, PostgreSQL, topics, logins, migrations, Routinator, pipeline services)
+	$(COMPOSE) up -d --build kafka kafka-init postgres db-logins migrate routinator $(SERVICES)
 
 down: ## Stop all containers (volumes are kept)
 	$(COMPOSE) down

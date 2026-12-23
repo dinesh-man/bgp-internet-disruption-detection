@@ -229,6 +229,28 @@ services:
     ports:
       - "8082:8080"            # health and metrics: http://localhost:8082/metrics
 
+  # RPKI validator (Routinator by NLnet Labs, a third-party program): downloads the
+  # signed RPKI data from the five registries, validates it and serves the result
+  # over HTTP. Long-running; its first validation takes ~15-20 minutes, after which
+  # it refreshes about every 10 minutes. The cache volume keeps the downloaded data.
+  routinator:
+    image: nlnetlabs/routinator@sha256:425f5a6fce8e57960b89d28b7a8387b0677f789823922687686042f7ae369961 # 0.16.2
+    command: ["server", "--http", "0.0.0.0:8323"]
+    restart: unless-stopped
+    user: "1012:1012"            # the image's non-root routinator user
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - routinator-cache:/home/routinator/.rpki-cache
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G               # ~600 MiB measured
+
   detector:
     <<: *go-service
     build:
@@ -242,16 +264,19 @@ services:
         condition: service_completed_successfully
       migrate:
         condition: service_completed_successfully
+      routinator:
+        condition: service_started   # RPKI results are "unknown" until it has finished validating
     environment:
       KAFKA_BROKERS: kafka:9092
+      RPKI_URL: http://routinator:8323/csv
       POSTGRES_URL: postgres://detector:${DETECTOR_DB_PASSWORD:-detector-local-only}@postgres:5432/bgp?sslmode=disable
       LOG_LEVEL: info
-      GOMEMLIMIT: 1300MiB      # Go GC target, below the 1536M container limit
+      GOMEMLIMIT: 1750MiB      # Go GC target, below the 2G container limit
     deploy:
       resources:
         limits:
           cpus: "2.0"          # snapshot files are read in parallel
-          memory: 1536M        # routing state; briefly two copies while rebuilding from a new snapshot
+          memory: 2G           # routing state, covering table, RPKI records; briefly two copies while rebuilding
     volumes:
       - detector-cache:/var/cache/app   # RIS snapshots (~3.5 GB), kept across restarts
     ports:
@@ -264,3 +289,4 @@ volumes:
   kafka-data:
   postgres-data:
   detector-cache:
+  routinator-cache:

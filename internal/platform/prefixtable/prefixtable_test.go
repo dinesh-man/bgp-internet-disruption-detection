@@ -1,12 +1,12 @@
-package normalizer
+package prefixtable
 
 import (
 	"net/netip"
 	"testing"
 )
 
-func TestPrefixTableLongestMatch(t *testing.T) {
-	tbl := newPrefixTable[string]()
+func TestTableLongestMatch(t *testing.T) {
+	tbl := New[string]()
 	for p, c := range map[string]string{
 		"198.51.0.0/16":   "US",
 		"198.51.100.0/22": "DE", // nested, more specific
@@ -14,7 +14,7 @@ func TestPrefixTableLongestMatch(t *testing.T) {
 		"2001:db8::/32":   "AU",
 		"2001:db8:1::/48": "NZ",
 	} {
-		tbl.insert(netip.MustParsePrefix(p), c)
+		tbl.Insert(netip.MustParsePrefix(p), c)
 	}
 
 	tests := []struct {
@@ -33,38 +33,38 @@ func TestPrefixTableLongestMatch(t *testing.T) {
 		{"::/0", "", false},
 	}
 	for _, tt := range tests {
-		got, found := tbl.lookup(netip.MustParsePrefix(tt.prefix))
+		got, found := tbl.Longest(netip.MustParsePrefix(tt.prefix))
 		if got != tt.want || found != tt.found {
-			t.Errorf("lookup(%s) = %q, %v; want %q, %v", tt.prefix, got, found, tt.want, tt.found)
+			t.Errorf("Longest(%s) = %q, %v; want %q, %v", tt.prefix, got, found, tt.want, tt.found)
 		}
 	}
-	if tbl.len() != 5 {
-		t.Errorf("len() = %d, want 5", tbl.len())
+	if tbl.Len() != 5 {
+		t.Errorf("Len() = %d, want 5", tbl.Len())
 	}
 }
 
-func TestPrefixTableIgnoresHostBitsAndFamilies(t *testing.T) {
-	tbl := newPrefixTable[string]()
-	tbl.insert(netip.MustParsePrefix("10.1.2.3/8"), "XX") // stored as 10.0.0.0/8
-	if got, ok := tbl.lookup(netip.MustParsePrefix("10.200.0.0/16")); !ok || got != "XX" {
+func TestTableIgnoresHostBitsAndFamilies(t *testing.T) {
+	tbl := New[string]()
+	tbl.Insert(netip.MustParsePrefix("10.1.2.3/8"), "XX") // stored as 10.0.0.0/8
+	if got, ok := tbl.Longest(netip.MustParsePrefix("10.200.0.0/16")); !ok || got != "XX" {
 		t.Errorf("lookup = %q, %v; want XX", got, ok)
 	}
 	// An IPv6 prefix must never match an IPv4 entry of the same length.
-	if _, ok := tbl.lookup(netip.MustParsePrefix("a00::/8")); ok {
+	if _, ok := tbl.Longest(netip.MustParsePrefix("a00::/8")); ok {
 		t.Error("IPv6 prefix matched an IPv4 entry")
 	}
 }
 
-func BenchmarkPrefixTableLookup(b *testing.B) {
-	tbl := newPrefixTable[string]()
+func BenchmarkLongest(b *testing.B) {
+	tbl := New[string]()
 	for i := range 65536 {
-		tbl.insert(netip.PrefixFrom(netip.AddrFrom4([4]byte{byte(i >> 8), byte(i), 0, 0}), 16), "XX")
+		tbl.Insert(netip.PrefixFrom(netip.AddrFrom4([4]byte{byte(i >> 8), byte(i), 0, 0}), 16), "XX")
 	}
-	tbl.insert(netip.MustParsePrefix("203.0.112.0/22"), "IN")
+	tbl.Insert(netip.MustParsePrefix("203.0.112.0/22"), "IN")
 	p := netip.MustParsePrefix("203.0.113.0/24")
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, ok := tbl.lookup(p); !ok {
+		if _, ok := tbl.Longest(p); !ok {
 			b.Fatal("not found")
 		}
 	}

@@ -47,7 +47,10 @@ func TestBitset(t *testing.T) {
 	}
 }
 
-var testThresholds = Thresholds{MinBaselinePeers: 10, LossRatio: 0.5, RecoveryRatio: 0.8, Hold: time.Minute}
+var (
+	testThresholds = Thresholds{MinBaselinePeers: 10, LossRatio: 0.5, RecoveryRatio: 0.8, Hold: time.Minute, OriginMinPeers: 5, OriginShare: 0.2}
+	testRules      = rules{th: testThresholds}
+)
 
 // newTestState returns a partition with n full-table peers (IPv4 and IPv6) that
 // all see 203.0.113.0/24, originated by AS64500.
@@ -73,18 +76,18 @@ func TestVisibilityLossStartsAfterHoldAndEndsAfterRecovery(t *testing.T) {
 
 	// 12 of 20 peers withdraw: 40% visible, below 50% → pending, not yet an anomaly.
 	for i := range 12 {
-		if _, ok := p.withdraw(prefix, keys[i], at(0), testThresholds); ok {
+		if len(p.withdraw(prefix, keys[i], at(0), testRules)) > 0 {
 			t.Fatal("anomaly before the hold time")
 		}
 	}
 	var got []transition
 	emit := func(tr transition) { got = append(got, tr) }
 
-	p.advance(at(59), testThresholds, emit)
+	p.advance(at(59), testRules, emit)
 	if len(got) != 0 {
 		t.Fatal("anomaly confirmed after 59 s; hold is 60 s")
 	}
-	p.advance(at(60), testThresholds, emit)
+	p.advance(at(60), testRules, emit)
 	if len(got) != 1 || !got[0].started || got[0].baseline != 20 || got[0].visible != 8 ||
 		got[0].startedAt != at(0) || got[0].origin != 64500 {
 		t.Fatalf("want one STARTED transition (20 → 8 peers, started at t=0), got %+v", got)
@@ -92,22 +95,22 @@ func TestVisibilityLossStartsAfterHoldAndEndsAfterRecovery(t *testing.T) {
 
 	// Back to 15/20 = 75%: above the loss threshold but below recovery (80%) → still open.
 	for i := range 7 {
-		p.announce(prefix, keys[i], 64500, at(100), testThresholds)
+		p.announce(prefix, keys[i], 64500, nil, at(100), testRules)
 	}
-	p.advance(at(300), testThresholds, emit)
+	p.advance(at(300), testRules, emit)
 	if len(got) != 1 {
 		t.Fatal("anomaly ended below the recovery threshold")
 	}
 
 	// 18/20 = 90% → recovering; ends after the hold time.
 	for i := 7; i < 10; i++ {
-		p.announce(prefix, keys[i], 64500, at(400), testThresholds)
+		p.announce(prefix, keys[i], 64500, nil, at(400), testRules)
 	}
-	p.advance(at(459), testThresholds, emit)
+	p.advance(at(459), testRules, emit)
 	if len(got) != 1 {
 		t.Fatal("anomaly ended before the hold time")
 	}
-	p.advance(at(460), testThresholds, emit)
+	p.advance(at(460), testRules, emit)
 	if len(got) != 2 || got[1].started || got[1].startedAt != at(0) || got[1].visible != 18 {
 		t.Fatalf("want an ENDED transition for the same anomaly, got %+v", got)
 	}
@@ -122,13 +125,13 @@ func TestVisibilityLossStartsAfterHoldAndEndsAfterRecovery(t *testing.T) {
 func TestShortDropIsNotAnAnomaly(t *testing.T) {
 	p, keys, prefix := newTestState(20)
 	for i := range 15 {
-		p.withdraw(prefix, keys[i], at(0), testThresholds)
+		p.withdraw(prefix, keys[i], at(0), testRules)
 	}
 	for i := range 15 {
-		p.announce(prefix, keys[i], 64500, at(30), testThresholds) // routers re-converged within 30 s
+		p.announce(prefix, keys[i], 64500, nil, at(30), testRules) // routers re-converged within 30 s
 	}
 	var got []transition
-	p.advance(at(600), testThresholds, func(tr transition) { got = append(got, tr) })
+	p.advance(at(600), testRules, func(tr transition) { got = append(got, tr) })
 	if len(got) != 0 || len(p.watch) != 0 {
 		t.Fatalf("a 30-second dip must not raise an anomaly: %+v", got)
 	}
@@ -143,14 +146,14 @@ func TestPeersGoingDownAreNotALoss(t *testing.T) {
 		}
 	}
 	var got []transition
-	p.advance(at(600), testThresholds, func(tr transition) { got = append(got, tr) })
+	p.advance(at(600), testRules, func(tr transition) { got = append(got, tr) })
 	if tr, ok := p.evaluate(p.index[prefix], at(600), testThresholds); ok || len(got) != 0 || p.status[p.index[prefix]] != statusNormal {
 		t.Fatalf("peer sessions going down raised an anomaly: %+v %+v", got, tr)
 	}
 
 	// After the session comes back the peer re-announces the prefix.
 	p.peerUp(keys[0])
-	p.announce(prefix, keys[0], 64500, at(700), testThresholds)
+	p.announce(prefix, keys[0], 64500, nil, at(700), testRules)
 	if !p.now(p.index[prefix]).has(0) {
 		t.Error("re-announced route not recorded")
 	}
@@ -163,10 +166,10 @@ func TestSmallPrefixesAreNotJudged(t *testing.T) {
 		p.addSnapshotRoute(small, i, 64501)
 	}
 	for i := range 5 {
-		p.withdraw(small, keys[i], at(0), testThresholds)
+		p.withdraw(small, keys[i], at(0), testRules)
 	}
 	var got []transition
-	p.advance(at(600), testThresholds, func(tr transition) { got = append(got, tr) })
+	p.advance(at(600), testRules, func(tr transition) { got = append(got, tr) })
 	if len(got) != 0 {
 		t.Fatalf("prefix with 5 observers raised an anomaly: %+v", got)
 	}
@@ -177,8 +180,8 @@ func TestPartialPeersAreIgnored(t *testing.T) {
 	peers := newPeerTable(keys, []bool{true, false}, []bool{false, false})
 	p := newPartitionState(0, peers, time.Unix(0, 0))
 	prefix := netip.MustParsePrefix("203.0.113.0/24")
-	p.announce(prefix, keys[1], 64500, at(0), testThresholds)                             // not full-table for IPv4
-	p.announce(netip.MustParsePrefix("2001:db8::/32"), keys[0], 1, at(0), testThresholds) // full for IPv4 only
+	p.announce(prefix, keys[1], 64500, nil, at(0), testRules)                             // not full-table for IPv4
+	p.announce(netip.MustParsePrefix("2001:db8::/32"), keys[0], 1, nil, at(0), testRules) // full for IPv4 only
 	if len(p.prefixes) != 0 {
 		t.Fatalf("routes from non-full-table peers were recorded: %v", p.prefixes)
 	}
@@ -189,7 +192,7 @@ func BenchmarkAnnounce(b *testing.B) {
 	b.ReportAllocs()
 	i := 0
 	for b.Loop() {
-		p.announce(prefix, keys[i%len(keys)], 64500, at(i), testThresholds)
+		p.announce(prefix, keys[i%len(keys)], 64500, nil, at(i), testRules)
 		i++
 	}
 }

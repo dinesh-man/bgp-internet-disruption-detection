@@ -86,6 +86,15 @@ func run() error {
 		return err
 	}
 	svc.SetControl(consumer)
+	components := []platform.Component{svc.Run}
+	if cfg.RPKIURL != "" {
+		rpki := &detector.RPKI{
+			URL: cfg.RPKIURL, Refresh: cfg.RPKIRefresh, Log: log, Metrics: metrics,
+			HTTP: &http.Client{Timeout: 2 * time.Minute},
+		}
+		svc.SetRPKI(rpki)
+		components = append(components, rpki.Run)
+	}
 
 	health := platform.NewHealthServer(cfg.HTTPAddr, reg, map[string]platform.ReadinessCheck{
 		"kafka":      producer.Ping,
@@ -96,11 +105,10 @@ func run() error {
 		"collectors", len(cfg.Collectors), "thresholds", fmt.Sprintf("%+v", cfg.Thresholds))
 	// Leaving the consumer group on shutdown revokes the partitions, which saves a
 	// final checkpoint for each; the producer is closed only afterwards.
-	runErr := platform.Run(ctx,
-		svc.Run,
+	runErr := platform.Run(ctx, append(components,
 		health.Run,
 		func(ctx context.Context) error { return consumer.Run(ctx, svc) },
-	)
+	)...)
 	if err := producer.Close(cfg.ShutdownTimeout); err != nil {
 		log.Error("flush incomplete", "error", err)
 		if runErr == nil {

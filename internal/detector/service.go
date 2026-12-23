@@ -13,12 +13,12 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/kafka"
+	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/prefixtable"
 	routingv1 "github.com/dinesh-man/bgp-internet-disruption-detection/proto/routing/v1"
 )
 
 const (
-	kindVisibilityLoss = "visibility_loss"
-	schemaAnomaly      = "routing.v1.Anomaly"
+	schemaAnomaly = "routing.v1.Anomaly"
 )
 
 // PartitionControl is the part of the Kafka consumer the service steers.
@@ -38,6 +38,8 @@ type Producer interface {
 type Checkpointer interface {
 	Save(ctx context.Context, partition int32, offset int64, snapshotTime time.Time, data []byte) error
 	Load(ctx context.Context, partition int32) (Checkpoint, bool, error)
+	SaveCovering(ctx context.Context, snapshotTime time.Time, data []byte) error
+	LoadCovering(ctx context.Context) (*prefixtable.Table[coverEntry], time.Time, bool, error)
 }
 
 // SnapshotSource provides cached snapshot files.
@@ -62,13 +64,16 @@ type Service struct {
 	prod       Producer
 	store      Checkpointer
 	snapshots  SnapshotSource
+	rpki       *RPKI
 	metrics    *Metrics
 	log        *slog.Logger
 
-	mu      sync.Mutex
-	owned   map[int32]*owned
-	pending []int32       // assigned partitions waiting to be loaded
-	wake    chan struct{} // signals Run that pending is not empty
+	mu       sync.Mutex
+	started  time.Time
+	assigned bool // partitions have been assigned at least once
+	owned    map[int32]*owned
+	pending  []int32       // assigned partitions waiting to be loaded
+	wake     chan struct{} // signals Run that pending is not empty
 
 	deliveryMu  sync.Mutex
 	deliveryErr error
@@ -78,9 +83,16 @@ type Service struct {
 func NewService(cfg Config, partitions int, prod Producer, store Checkpointer, snaps SnapshotSource, m *Metrics, log *slog.Logger) *Service {
 	return &Service{
 		cfg: cfg, partitions: partitions, prod: prod, store: store, snapshots: snaps, metrics: m, log: log,
-		owned: make(map[int32]*owned), wake: make(chan struct{}, 1),
+		owned: make(map[int32]*owned), wake: make(chan struct{}, 1), started: time.Now(),
 	}
 }
+
+// idleGrace is how long an instance that has received no partitions — possible
+// when there are more instances than partitions — waits before reporting ready.
+const idleGrace = time.Minute
+
+// SetRPKI connects the RPKI validator client; without it origins are validated as unknown.
+func (s *Service) SetRPKI(r *RPKI) { s.rpki = r }
 
 // SetControl connects the consumer, which is created after the service.
 func (s *Service) SetControl(c PartitionControl) { s.control = c }
@@ -88,6 +100,7 @@ func (s *Service) SetControl(c PartitionControl) { s.control = c }
 // Assigned implements kafka.AssignmentHandler.
 func (s *Service) Assigned(parts []int32) {
 	s.mu.Lock()
+	s.assigned = true
 	for _, p := range parts {
 		s.owned[p] = &owned{}
 	}
@@ -126,10 +139,14 @@ func (s *Service) Revoked(parent context.Context, parts []int32, lost bool) {
 	s.log.Info("partitions revoked", "partitions", parts, "lost", lost)
 }
 
-// Ready reports whether every owned partition has its state loaded.
+// Ready reports whether partitions have been assigned and every owned partition
+// has its state loaded.
 func (s *Service) Ready(context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.assigned && time.Since(s.started) < idleGrace {
+		return fmt.Errorf("waiting for partition assignment")
+	}
 	for p, o := range s.owned {
 		o.mu.Lock()
 		loaded := o.state != nil
@@ -221,10 +238,25 @@ func (s *Service) load(ctx context.Context, parts []int32) error {
 			s.log.Info("checkpoint is older than Kafka's history; rebuilding", "partition", p)
 		default:
 			ready[p] = c.state
-			s.metrics.Checkpoints.WithLabelValues("checkpoint").Inc()
 			continue
 		}
 		need = append(need, p)
+	}
+	// Checkpointed partitions also need the covering table of the same snapshot.
+	if len(ready) > 0 {
+		covering, snap, ok, err := s.store.LoadCovering(ctx)
+		if err != nil {
+			s.log.Warn("covering table unreadable; rebuilding from snapshot", "error", err)
+		}
+		for p, st := range ready {
+			if !ok || !snap.Equal(st.snapshotTime) {
+				delete(ready, p)
+				need = append(need, p)
+				continue
+			}
+			st.covering = covering
+		}
+		s.metrics.Checkpoints.WithLabelValues("checkpoint").Add(float64(len(ready)))
 	}
 	if len(need) > 0 {
 		b, err := s.build(ctx, need)
@@ -266,6 +298,11 @@ func (s *Service) build(ctx context.Context, parts []int32) (map[int32]*partitio
 		// the changes in between until the next snapshot.
 		st.warming = at[p] == starts[p] && starts[p] > 0
 	}
+	if data, err := encodeCovering(b.covering, b.snapshotTime); err != nil {
+		s.log.Error("encoding covering table failed", "error", err)
+	} else if err := s.store.SaveCovering(ctx, b.snapshotTime, data); err != nil {
+		s.log.Error("saving covering table failed; restarts will rebuild from the snapshot", "error", err)
+	}
 	s.metrics.BuildSeconds.Observe(time.Since(started).Seconds())
 	s.metrics.SnapshotTime.Set(float64(b.snapshotTime.Unix()))
 	s.metrics.Peers.Set(float64(b.peers))
@@ -294,6 +331,28 @@ func carryOver(old, st *partitionState) {
 		}
 		st.status[nid], st.since[nid], st.startedAt[nid] = s, old.since[id], old.startedAt[id]
 		st.watch[nid] = struct{}{}
+	}
+	for a, id := range old.altWatch {
+		if a.status != statusLost && a.status != statusRecovering {
+			continue
+		}
+		nid := st.lookupOrAdd(old.prefixes[id])
+		if st.origin[nid] == 0 {
+			st.origin[nid] = old.origin[id]
+		}
+		if c, ok := old.cover[id]; ok {
+			st.cover[nid] = c
+		}
+		na := &altOrigin{asn: a.asn, inPath: a.inPath, status: a.status, since: a.since, startedAt: a.startedAt, peers: make(bitset, st.words)}
+		for i, k := range old.peers.keys {
+			if a.peers.has(i) {
+				if j, ok := st.peers.index[k]; ok {
+					na.peers.set(j)
+				}
+			}
+		}
+		st.alt[nid] = append(st.alt[nid], na)
+		st.altWatch[na] = nid
 	}
 }
 
@@ -421,20 +480,35 @@ func (s *Service) HandlePartition(ctx context.Context, msgs []kafka.Message) err
 	if st == nil {
 		return nil // still loading; the partition resumes at the right offset afterwards
 	}
-	th := s.cfg.Thresholds
+	r := s.rules()
 	var last kafka.Message
 	for _, m := range msgs {
 		if m.Offset < st.offset {
 			continue
 		}
-		s.apply(ctx, st, m, th)
+		s.apply(ctx, st, m, r)
 		st.offset, last = m.Offset+1, m
 	}
-	st.advance(st.watermark, th, func(tr transition) { s.publish(ctx, st, tr, last) })
+	st.advance(st.watermark, r, func(tr transition) { s.publish(ctx, st, tr, last, r) })
 	return nil
 }
 
-func (s *Service) apply(ctx context.Context, st *partitionState, m kafka.Message, th Thresholds) {
+// rules returns the thresholds and the RPKI records current right now.
+func (s *Service) rules() rules {
+	r := rules{th: s.cfg.Thresholds, onSuppress: func(rpkiValid bool) {
+		reason := "expected_origin_in_path"
+		if rpkiValid {
+			reason = "rpki_valid"
+		}
+		s.metrics.Suppressed.WithLabelValues(reason).Inc()
+	}}
+	if s.rpki != nil {
+		r.vrps = s.rpki.records()
+	}
+	return r
+}
+
+func (s *Service) apply(ctx context.Context, st *partitionState, m kafka.Message, r rules) {
 	var ev routingv1.RoutingEvent
 	if err := proto.Unmarshal(m.Value, &ev); err != nil {
 		s.metrics.Events.WithLabelValues("invalid").Inc()
@@ -458,47 +532,56 @@ func (s *Service) apply(ctx context.Context, st *partitionState, m kafka.Message
 		}
 		return
 	}
-	r := ev.GetRoute()
-	prefix, err := netip.ParsePrefix(r.GetPrefix())
+	rc := ev.GetRoute()
+	prefix, err := netip.ParsePrefix(rc.GetPrefix())
 	if err != nil {
 		s.metrics.Events.WithLabelValues("invalid").Inc()
 		return
 	}
-	var (
-		tr transition
-		ok bool
-	)
-	if r.GetAction() == routingv1.Action_ACTION_WITHDRAW {
-		tr, ok = st.withdraw(prefix, peer, t, th)
+	if rc.GetAction() == routingv1.Action_ACTION_WITHDRAW {
 		s.metrics.Events.WithLabelValues("withdraw").Inc()
-	} else {
-		tr, ok = st.announce(prefix, peer, r.GetOriginAsn(), t, th)
-		s.metrics.Events.WithLabelValues("announce").Inc()
+		for _, tr := range st.withdraw(prefix, peer, t, r) {
+			s.publish(ctx, st, tr, m, r)
+		}
+		return
 	}
-	if ok {
-		s.publish(ctx, st, tr, m)
+	s.metrics.Events.WithLabelValues("announce").Inc()
+	for _, tr := range st.announce(prefix, peer, rc.GetOriginAsn(), rc.GetAsPath(), t, r) {
+		s.publish(ctx, st, tr, m, r)
 	}
 }
 
-// publish produces one anomaly record, keyed by origin network so all anomalies
-// of a network reach the same correlator instance.
-func (s *Service) publish(ctx context.Context, st *partitionState, tr transition, src kafka.Message) {
-	th := s.cfg.Thresholds
+var (
+	kindToProto = map[anomalyKind]routingv1.AnomalyKind{
+		kindVisibility: routingv1.AnomalyKind_ANOMALY_KIND_VISIBILITY_LOSS,
+		kindOrigin:     routingv1.AnomalyKind_ANOMALY_KIND_ORIGIN_CHANGE,
+		kindSubprefix:  routingv1.AnomalyKind_ANOMALY_KIND_SUBPREFIX_ORIGIN,
+	}
+	rpkiToProto = map[rpkiState]routingv1.RpkiState{
+		rpkiUnknown:  routingv1.RpkiState_RPKI_STATE_UNKNOWN,
+		rpkiValid:    routingv1.RpkiState_RPKI_STATE_VALID,
+		rpkiInvalid:  routingv1.RpkiState_RPKI_STATE_INVALID,
+		rpkiNotFound: routingv1.RpkiState_RPKI_STATE_NOT_FOUND,
+	}
+)
+
+// publish produces one anomaly record, keyed by the expected origin network — the
+// network affected — so all anomalies of a network reach the same correlator
+// instance.
+func (s *Service) publish(ctx context.Context, st *partitionState, tr transition, src kafka.Message, r rules) {
+	th := r.th
 	phase := routingv1.AnomalyPhase_ANOMALY_PHASE_ENDED
 	if tr.started {
 		phase = routingv1.AnomalyPhase_ANOMALY_PHASE_STARTED
 	}
 	a := &routingv1.Anomaly{
-		AnomalyId:  anomalyID(kindVisibilityLoss, tr.prefix, tr.startedAt),
-		Kind:       routingv1.AnomalyKind_ANOMALY_KIND_VISIBILITY_LOSS,
+		AnomalyId:  tr.id(),
+		Kind:       kindToProto[tr.kind],
 		Phase:      phase,
 		Prefix:     tr.prefix.String(),
 		OriginAsn:  tr.origin,
 		StartedAt:  timestamppb.New(time.Unix(0, tr.startedAt)),
 		ObservedAt: timestamppb.New(time.Unix(0, tr.observed)),
-		Evidence: &routingv1.Anomaly_Visibility{Visibility: &routingv1.VisibilityEvidence{
-			BaselinePeers: uint32(tr.baseline), VisiblePeers: uint32(tr.visible), //nolint:gosec // peer counts
-		}},
 		Provenance: &routingv1.Provenance{
 			SnapshotTime:     timestamppb.New(st.snapshotTime),
 			RuleVersion:      ruleVersion,
@@ -509,7 +592,27 @@ func (s *Service) publish(ctx context.Context, st *partitionState, tr transition
 			WarmingUp:        st.warming,
 			SourcePartition:  src.Partition,
 			SourceOffset:     src.Offset,
+			OriginMinPeers:   uint32(th.OriginMinPeers), //nolint:gosec // validated positive
+			OriginShare:      th.OriginShare,
 		},
+	}
+	if r.vrps != nil {
+		a.Provenance.RpkiDataTime = timestamppb.New(r.vrps.generated)
+	}
+	if tr.kind == kindVisibility {
+		a.Evidence = &routingv1.Anomaly_Visibility{Visibility: &routingv1.VisibilityEvidence{
+			BaselinePeers: uint32(tr.baseline), VisiblePeers: uint32(tr.visible), //nolint:gosec // peer counts
+		}}
+	} else {
+		ev := &routingv1.OriginEvidence{
+			ExpectedOrigin: tr.origin, NewOrigin: tr.newOrigin,
+			PeersWithNewOrigin: uint32(tr.visible), PeersConsidered: uint32(tr.baseline), //nolint:gosec // peer counts
+			Rpki: rpkiToProto[tr.rpki], ExpectedOriginInPath: tr.inPath,
+		}
+		if tr.covering.IsValid() {
+			ev.CoveringPrefix = tr.covering.String()
+		}
+		a.Evidence = &routingv1.Anomaly_Origin{Origin: ev}
 	}
 	value, err := proto.Marshal(a)
 	if err != nil {
@@ -521,9 +624,16 @@ func (s *Service) publish(ctx context.Context, st *partitionState, tr transition
 		Value:   value,
 		Headers: []kafka.Header{{Key: "schema", Value: schemaAnomaly}},
 	}, s.onDelivery)
-	s.metrics.Anomalies.WithLabelValues(map[bool]string{true: "started", false: "ended"}[tr.started]).Inc()
-	s.log.Info("anomaly", "phase", phase.String(), "prefix", a.GetPrefix(), "origin_asn", tr.origin,
-		"baseline_peers", tr.baseline, "visible_peers", tr.visible, "started_at", a.GetStartedAt().AsTime(), "warming_up", st.warming)
+	s.metrics.Anomalies.WithLabelValues(tr.kind.String(), map[bool]string{true: "started", false: "ended"}[tr.started]).Inc()
+	attrs := []any{"kind", tr.kind.String(), "phase", phase.String(), "prefix", a.GetPrefix(), "origin_asn", tr.origin,
+		"started_at", a.GetStartedAt().AsTime(), "warming_up", st.warming}
+	if tr.kind == kindVisibility {
+		attrs = append(attrs, "baseline_peers", tr.baseline, "visible_peers", tr.visible)
+	} else {
+		attrs = append(attrs, "new_origin", tr.newOrigin, "peers_with_new_origin", tr.visible,
+			"peers_considered", tr.baseline, "rpki", a.GetOrigin().GetRpki().String(), "covering_prefix", a.GetOrigin().GetCoveringPrefix())
+	}
+	s.log.Info("anomaly", attrs...)
 }
 
 func (s *Service) onDelivery(err error) {
@@ -580,7 +690,7 @@ func (s *Service) updateGauges() {
 				exact++
 			}
 			prefixes += len(st.prefixes)
-			open += st.openAnomalies()
+			open += st.openAnomalies() + st.openOriginAnomalies()
 			if st.watermark > 0 && (oldest == 0 || st.watermark < oldest) {
 				oldest = st.watermark
 			}
