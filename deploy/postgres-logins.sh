@@ -10,6 +10,7 @@
 #   refdata_reader   group role with read-only access to "refdata"
 #   normalizer       normalizer: member of refdata_reader
 #   detector         detector: reads and writes its checkpoints in schema "detector"
+#   correlator       correlator: writes incidents in schema "incidents"; member of refdata_reader
 #
 # bgp_test mirrors bgp so integration tests never touch local data.
 # Connection settings come from PGHOST, PGUSER, PGPASSWORD and PGDATABASE.
@@ -19,20 +20,22 @@ psql -v ON_ERROR_STOP=1 \
   -v migrator_pw="$MIGRATOR_DB_PASSWORD" \
   -v refdata_pw="$REFDATA_DB_PASSWORD" \
   -v normalizer_pw="$NORMALIZER_DB_PASSWORD" \
-  -v detector_pw="$DETECTOR_DB_PASSWORD" <<'SQL'
-SELECT format('CREATE ROLE %I NOLOGIN', r) FROM unnest(ARRAY['migrator', 'refdata', 'refdata_reader', 'normalizer', 'detector']) AS r
+  -v detector_pw="$DETECTOR_DB_PASSWORD" \
+  -v correlator_pw="$CORRELATOR_DB_PASSWORD" <<'SQL'
+SELECT format('CREATE ROLE %I NOLOGIN', r) FROM unnest(ARRAY['migrator', 'refdata', 'refdata_reader', 'normalizer', 'detector', 'correlator']) AS r
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = r) \gexec
 
 ALTER ROLE migrator LOGIN PASSWORD :'migrator_pw';
 ALTER ROLE refdata LOGIN PASSWORD :'refdata_pw';
 ALTER ROLE normalizer LOGIN PASSWORD :'normalizer_pw';
 ALTER ROLE detector LOGIN PASSWORD :'detector_pw';
-GRANT refdata_reader TO normalizer;
+ALTER ROLE correlator LOGIN PASSWORD :'correlator_pw';
+GRANT refdata_reader TO normalizer, correlator;
 
 ALTER DATABASE bgp OWNER TO migrator;
 SELECT 'CREATE DATABASE bgp_test OWNER migrator' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'bgp_test') \gexec
 
 REVOKE ALL ON DATABASE bgp FROM PUBLIC;
 REVOKE ALL ON DATABASE bgp_test FROM PUBLIC;
-GRANT CONNECT ON DATABASE bgp, bgp_test TO refdata, refdata_reader, detector;
+GRANT CONNECT ON DATABASE bgp, bgp_test TO refdata, refdata_reader, detector, correlator;
 SQL

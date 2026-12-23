@@ -106,7 +106,7 @@ Each component has one name used everywhere: `cmd/<name>` (program), `internal/<
 | **refdata** | CronJob (daily) | RIR delegation files, AS names | Postgres schema `refdata` | None | — |
 | **normalizer** | Deployment | `routing.raw`, reference data (read-only) | `routing.normalized`, `routing.dlq` | Reference data cached in memory | Kafka partitions |
 | **detector** | Deployment (stateful) | `routing.normalized`, RIS snapshots, Routinator (RPKI) | `routing.anomalies` | Routing state in memory; checkpoints in Postgres schema `detector` | Kafka partitions |
-| **correlator** | Deployment (stateful) | `routing.anomalies` | Postgres schema `incidents`, MongoDB evidence, reports | Per-network/country baselines | Kafka partitions |
+| **correlator** | Deployment (stateful) | `routing.anomalies`, `routing.network-sizes`, reference data (read-only) | Postgres schema `incidents` (with reports); MongoDB evidence *(Step 5b)* | Open incidents in Postgres; network sizes and names in memory | Kafka partitions |
 | **api** *(planned)* | Deployment | Incidents and evidence (read-only) | REST, WebSocket; `incidents.events` via outbox | None | Replicas |
 | **notifier** *(planned)* | Deployment | `incidents.events` | Webhook deliveries | Delivery attempts | Kafka partitions |
 
@@ -118,7 +118,8 @@ Third-party containers: Kafka (KRaft mode), PostgreSQL, MongoDB, Routinator.
 - **normalizer is separate** — parsing, splitting and enrichment scale independently without ever slowing the ingestor. It keeps the reference data (~47 MiB for ~460,000 entries) in memory, looks up each prefix's registered country by longest-prefix match ("the most specific registered block containing this prefix") and swaps in a new snapshot atomically when the refdata job loads new data, so lookups never wait for a lock or a database round-trip. On one CPU core it processes about 70,000 raw messages/s while catching up on a backlog — more than 15× the live rate.
 - **detector holds large in-memory state** — for every prefix, which full-table peers see it now and which saw it in the baseline, stored as bitsets (one bit per peer). Each instance holds only the prefixes of the Kafka partitions it owns. It saves that state to PostgreSQL as checkpoints so restarts are fast; it never uses the database as an event log ([detector](#the-detector)).
 - **`routing.anomalies` re-keys from prefix to network** — the detector must see every update for a prefix in one place, the correlator every anomaly for a network. A network's prefixes are spread across all partitions, so merging the two would make results depend on how many pods run; the topic is the re-shuffle between the two keys.
-- **correlator is the only writer of incidents and evidence** — if a database is slow, only the correlator waits; detection keeps running.
+- **correlator is the only writer of incidents and evidence** — if a database is slow, only the correlator waits; detection keeps running ([correlator](#the-correlator)).
+- **Network sizes travel over Kafka, not a shared table** — the detector knows each network's normal prefix count from the snapshot; it publishes it to the log-compacted `routing.network-sizes` topic instead of a table the correlator reads, keeping the rule that services communicate only through Kafka.
 - **refdata is a batch job** — reference data changes daily, so it is not a long-running service. It downloads all sources in parallel, validates everything, then replaces the data in one transaction; any failure leaves the previous data untouched ([data-sources.md](data-sources.md#how-a-load-works)).
 
 ## 4. Key design problems
@@ -142,9 +143,10 @@ One PostgreSQL server and one MongoDB server, with **one schema per owner** and 
 
 | Data | Store | Owner (only writer) | Read-only readers |
 |---|---|---|---|
-| Reference data: `address_blocks`, `networks`, `load_runs` | Postgres `refdata` | refdata (login `refdata`) | normalizer (login `normalizer`, role `refdata_reader`) |
-| Incidents, timelines | Postgres `incidents` | correlator | api, notifier |
-| Evidence documents | MongoDB `evidence` | correlator | api |
+| Reference data: `address_blocks`, `networks`, `load_runs` | Postgres `refdata` | refdata (login `refdata`) | normalizer, correlator (role `refdata_reader`) |
+| Incidents and their anomalies (timeline) | Postgres `incidents` | correlator (login `correlator`) | api, notifier |
+| Evidence documents *(Step 5b)* | MongoDB `evidence` | correlator | api |
+| Network sizes (latest per network and detector partition) | Kafka `routing.network-sizes` (compacted) | detector | correlator |
 | Users, roles, watchlists | Postgres `api` | api | notifier |
 | Routing state | Memory | detector | — |
 | Detector checkpoints (rebuildable) | Postgres `detector` (UNLOGGED table) | detector (login `detector`) | — |
@@ -174,6 +176,25 @@ The detector keeps, for every prefix, a live picture of which peers can see it a
 - *Step 6 follow-up:* RIPE's 5-minute update files will fill the gap between snapshot and Kafka on a first start, removing the warm-up.
 
 **Measured locally** (one instance owning all 6 partitions): 1.56 million prefixes from 617 full-table peers, about 260,000 per partition; heap 0.5–1 GiB; about 83 ns and no allocations per applied event. First start took 7 minutes including the snapshot download (RIPE serves about 3 MB/s and drops long transfers, so downloads resume with HTTP range requests). A checkpoint round is **about 11 MB** (1.8 MB per partition, zstd-compressed). Locally, loading the checkpoints took about a second; the detector then replays the events since the last save (none after a clean shutdown, up to the 10-minute interval after a crash) at about 240,000 events/s measured, so ten minutes of events take roughly 25 seconds. In Kubernetes, pod scheduling, image pull and the consumer-group rebalance come on top — expect a restart of roughly half a minute to a couple of minutes, independent of the snapshot.
+
+**Network sizes.** After building partitions from a snapshot (and after loading them from checkpoints), the detector publishes how many judgeable prefixes each network originates in each of its partitions to `routing.network-sizes` ([kafka-topics.md](kafka-topics.md#routingnetwork-sizes-a-table-on-a-topic)).
+
+## The correlator
+
+The detector reports single prefixes — about 8,000 anomalies a day across 1,650 networks, most of them routine. The correlator turns them into a small number of incidents per network, adds names and countries, and writes plain-language reports.
+
+**Measured on 24 hours of anomalies:** network sizes range from 1 prefix (27,508 networks) to 23,182 (Amazon). Share of the network lost at once separates disruptions from routine churn far better than a count: Amazon moving 178 of its 23,182 prefixes (1%) is normal, while AS9249 losing 74 of 107 (69%) or AS37637 losing all 36 is not.
+
+**Incident rules** (configurable):
+- *Visibility loss:* open when **at least 50% of a network's prefixes and at least 3 prefixes** are lost at the same time, or **at least 50 prefixes and 10%** (big networks); with no known size, at least 50 prefixes. About 180 incidents a day. Later anomalies of the network join the open incident.
+- *Possible hijack:* one incident per affected network and unexpected origin, grouping its origin-change and sub-prefix anomalies. **Sibling networks** — two AS numbers registered to the same organisation, such as AS9316/AS9950 (DACOM) or AS5006/AS7821 (Inteliquent) — are recognised from the reference data and ignored; networks without a registered organisation are never siblings.
+- *Closing:* an incident closes **15 minutes** after its last prefix recovered; prefixes that fail again in that time rejoin it. Rules run on event time (a watermark of anomaly timestamps), so the same anomalies always produce the same incidents.
+
+**Inputs.** `routing.anomalies` is keyed by the affected network, so each instance owns every anomaly of its networks. Network sizes come from the compacted `routing.network-sizes` topic: it is small, so each instance reads all of it into memory at start-up (like a Kafka Streams GlobalKTable) and keeps following it; the co-partitioned layout would also allow reading only owned partitions. Names, organisations and countries come from `refdata.networks`, in memory, reloaded when the refdata job loads new data.
+
+**Reliability.** Each batch's changes — new and ended anomalies, incident updates and regenerated reports — are written to PostgreSQL in one transaction before offsets are committed, as idempotent upserts. Open state lives in the database: when a partition is assigned, its networks' open incidents and anomalies are loaded from there (verified: a restart reloaded 58 open incidents and opened none twice). Re-delivered and replayed anomalies are recognised by ID (2,375 in the first run) — ended IDs are remembered for 24 hours, so a detector replay cannot reopen them.
+
+**Reports** say what BGP shows, never a cause, for example: *"AS9249 (VUTELECOM-AS01-VU-AP, VU) lost visibility of 74 of its 107 prefixes (69%) at peak, from 2026-12-23 03:22 UTC to 03:26 UTC (4m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."*
 
 ## 6. Engineering rules
 

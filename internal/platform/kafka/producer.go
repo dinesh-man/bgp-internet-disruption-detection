@@ -120,11 +120,26 @@ func (p *Producer) Ping(ctx context.Context) error {
 
 // Partitions returns the number of partitions of topic.
 func (p *Producer) Partitions(ctx context.Context, topic string) (int, error) {
+	return partitions(ctx, p.client, topic)
+}
+
+// TopicPartitions returns the number of partitions of topic, using a short-lived
+// client.
+func TopicPartitions(ctx context.Context, brokers []string, topic string) (int, error) {
+	client, err := kgo.NewClient(kgo.SeedBrokers(brokers...))
+	if err != nil {
+		return 0, fmt.Errorf("kafka: %w", err)
+	}
+	defer client.Close()
+	return partitions(ctx, client, topic)
+}
+
+func partitions(ctx context.Context, client *kgo.Client, topic string) (int, error) {
 	req := kmsg.NewPtrMetadataRequest()
 	t := kmsg.NewMetadataRequestTopic()
 	t.Topic = kmsg.StringPtr(topic)
 	req.Topics = append(req.Topics, t)
-	resp, err := req.RequestWith(ctx, p.client)
+	resp, err := req.RequestWith(ctx, client)
 	if err != nil {
 		return 0, fmt.Errorf("kafka metadata: %w", err)
 	}

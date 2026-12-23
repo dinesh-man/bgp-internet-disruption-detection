@@ -18,7 +18,8 @@ import (
 )
 
 const (
-	schemaAnomaly = "routing.v1.Anomaly"
+	schemaAnomaly     = "routing.v1.Anomaly"
+	schemaNetworkSize = "routing.v1.NetworkSize"
 )
 
 // PartitionControl is the part of the Kafka consumer the service steers.
@@ -65,8 +66,11 @@ type Service struct {
 	store      Checkpointer
 	snapshots  SnapshotSource
 	rpki       *RPKI
-	metrics    *Metrics
-	log        *slog.Logger
+
+	sizesTopic      string
+	sizesPartitions int
+	metrics         *Metrics
+	log             *slog.Logger
 
 	mu       sync.Mutex
 	started  time.Time
@@ -257,6 +261,9 @@ func (s *Service) load(ctx context.Context, parts []int32) error {
 			st.covering = covering
 		}
 		s.metrics.Checkpoints.WithLabelValues("checkpoint").Add(float64(len(ready)))
+		// Republish sizes: the compacted topic may have been recreated, and it is
+		// cheap (one record per network and partition, compacted to the latest).
+		s.publishNetworkSizes(ctx, ready)
 	}
 	if len(need) > 0 {
 		b, err := s.build(ctx, need)
@@ -298,6 +305,7 @@ func (s *Service) build(ctx context.Context, parts []int32) (map[int32]*partitio
 		// the changes in between until the next snapshot.
 		st.warming = at[p] == starts[p] && starts[p] > 0
 	}
+	s.publishNetworkSizes(ctx, b.states)
 	if data, err := encodeCovering(b.covering, b.snapshotTime); err != nil {
 		s.log.Error("encoding covering table failed", "error", err)
 	} else if err := s.store.SaveCovering(ctx, b.snapshotTime, data); err != nil {
@@ -309,6 +317,51 @@ func (s *Service) build(ctx context.Context, parts []int32) (map[int32]*partitio
 	s.log.Info("state built from snapshot", "partitions", parts, "snapshot_time", b.snapshotTime,
 		"full_table_peers", b.peers, "duration", time.Since(started).Round(time.Second).String())
 	return b.states, nil
+}
+
+// SetNetworkSizes enables publishing per-network prefix counts to the given
+// log-compacted topic with the given number of partitions.
+func (s *Service) SetNetworkSizes(topic string, partitions int) {
+	s.sizesTopic, s.sizesPartitions = topic, partitions
+}
+
+// publishNetworkSizes publishes, for each partition built or loaded,
+// how many judgeable prefixes (seen by at least MinBaselinePeers full-table peers)
+// each network originates. Records are keyed "<asn>/<partition>" so compaction
+// keeps the latest count per network and partition, and placed in the partition
+// of "<asn>" — the same as the network's anomalies — so a correlator instance
+// finds its networks' sizes next to their anomalies.
+func (s *Service) publishNetworkSizes(ctx context.Context, states map[int32]*partitionState) {
+	if s.sizesPartitions == 0 || len(states) == 0 {
+		return
+	}
+	records := 0
+	for p, st := range states {
+		snap := timestamppb.New(st.snapshotTime)
+		counts := map[uint32]uint32{}
+		for id := range st.prefixes {
+			if st.origin[id] != 0 && st.baseline(uint32(id)).andCount(st.up) >= s.cfg.Thresholds.MinBaselinePeers { //nolint:gosec // id < len
+				counts[st.origin[id]]++
+			}
+		}
+		for asn, n := range counts {
+			value, err := proto.Marshal(&routingv1.NetworkSize{Asn: asn, DetectorPartition: p, Prefixes: n, SnapshotTime: snap})
+			if err != nil {
+				s.log.Error("marshal network size", "error", err)
+				return
+			}
+			asnKey := strconv.FormatUint(uint64(asn), 10)
+			s.prod.Produce(ctx, kafka.Record{
+				Topic:     s.sizesTopic,
+				Key:       []byte(asnKey + "/" + strconv.Itoa(int(p))),
+				Value:     value,
+				Headers:   []kafka.Header{{Key: "schema", Value: schemaNetworkSize}},
+				Partition: kafka.PartitionForKey([]byte(asnKey), s.sizesPartitions), ExplicitPartition: true,
+			}, s.onDelivery)
+			records++
+		}
+	}
+	s.log.Info("network sizes published", "records", records, "partitions", len(states))
 }
 
 // carryOver copies open anomalies (status, timing and baseline) from old to new,

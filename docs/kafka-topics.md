@@ -24,7 +24,16 @@ flowchart LR
 | `routing.normalized` | normalizer | detector | prefix (canonical form); peer state: written to every partition | Protobuf `routing.v1.RoutingEvent` ([contract](../proto/routing/v1/routing_event.proto)) — one route change per prefix, labelled with origin network and registered country, or one peer session change | 24 h | **Live** |
 | `routing.dlq` | normalizer (and later others) | operators / reprocessing | original key | Original bytes + error headers | 7 days | **Live** |
 | `routing.anomalies` | detector | correlator | origin ASN | Protobuf `routing.v1.Anomaly` ([contract](../proto/routing/v1/anomaly.proto)) — start or end of a visibility loss, origin change or sub-prefix origin for one prefix, with evidence; keyed by the affected (expected) origin | 7 days | **Live** |
+| `routing.network-sizes` | detector | correlator | `<asn>/<detector partition>`, placed in the partition of `<asn>` | Protobuf `routing.v1.NetworkSize` ([contract](../proto/routing/v1/network_size.proto)) — how many prefixes a network normally originates, per detector partition | **Compacted**: latest value per key, kept indefinitely | **Live** |
 | `incidents.events` | api (transactional outbox) | notifier | incident ID | Protobuf `incident.v1.IncidentEvent` | 7 days | Step 7 |
+
+### `routing.network-sizes`: a table on a topic
+
+Most topics carry **events** — every record matters, and old ones expire. Network sizes are a **table**: only the latest count per network matters, and a restarted correlator must be able to read all current values. That is what Kafka's **log compaction** is for: the topic keeps (at least) the latest record per key forever and deletes older ones.
+
+- It cannot share a topic with anomalies: a topic has one cleanup policy, and compacting `routing.anomalies` would delete anomaly events that share a key (the network).
+- Each detector instance only sees the prefixes of its own partitions, so it publishes a *partial* count per network; the key `<asn>/<detector partition>` keeps one latest count per network and partition, and the correlator sums them. Counts from snapshots more than 24 hours older than the newest are ignored.
+- Records are placed in the partition of the key `<asn>` — the same partition as that network's anomalies (**co-partitioning**, the layout Kafka Streams uses to join a stream with a table). The table is small (~150,000 records), so each correlator instance currently reads all of it.
 
 ## Partitions and retention per environment
 
@@ -36,6 +45,7 @@ Retention is a topic setting, defined where topics are created — never in serv
 | `routing.normalized` | 6 | Same as `routing.raw` | Same as `routing.raw` |
 | `routing.dlq` | 1 | `retention.bytes` 64 MiB, `retention.ms` 7 days, `segment.bytes` 16 MiB | `retention.ms` 7 days; alert on any growth |
 | `routing.anomalies` | 6 | `retention.bytes` 64 MiB per partition, `retention.ms` 7 days, `segment.bytes` 16 MiB | `retention.ms` 7 days (low volume) |
+| `routing.network-sizes` | 6 (same as `routing.anomalies`) | `cleanup.policy=compact`, `segment.ms` 1 h (segments must roll before they can be compacted), `segment.bytes` 16 MiB | Same |
 
 **Measured density:** `routing.normalized` takes about 0.6 MB/s on disk (≈65 bytes per event after compression), so the local 1.5 GiB cap holds under an hour and production needs about 50 GiB per day per replica. The detector does not rely on long retention: it restarts from its own checkpoints ([architecture](architecture.md#the-detector)).
 

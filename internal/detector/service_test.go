@@ -2,6 +2,7 @@ package detector
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -79,7 +80,7 @@ func TestBuildPartitionsFromSnapshots(t *testing.T) {
 	for p, st := range b.states {
 		for _, prefix := range st.prefixes {
 			key := []byte(prefix.String())
-			if partitionOf(key, 3) != p {
+			if kafka.PartitionForKey(key, 3) != p {
 				t.Errorf("prefix %s placed in partition %d", prefix, p)
 			}
 			id := st.index[prefix]
@@ -332,5 +333,35 @@ func TestNotReadyBeforeAssignment(t *testing.T) {
 	svc.Assigned([]int32{0})
 	if svc.Ready(context.Background()) == nil {
 		t.Fatal("ready while the assigned partition is still loading")
+	}
+}
+
+func TestServicePublishesNetworkSizes(t *testing.T) {
+	prefixes := testPrefixes(30)
+	cfg := Config{InputTopic: "routing.normalized", FullTableRatio: 0.9, BuildWorkers: 2, ShutdownTimeout: time.Second, Thresholds: testThresholds}
+	control := &fakeControl{resumed: map[int32]int64{}, offsets: map[int64]map[int32]int64{}}
+	prod := &fakeProducer{}
+	svc := NewService(cfg, 2, prod, &memStore{data: map[int32][]byte{}}, staticSnapshots{writeSnapshots(t, prefixes)},
+		NewMetrics(prometheus.NewRegistry()), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	svc.SetControl(control)
+	svc.SetNetworkSizes("routing.network-sizes", 6)
+	svc.Assigned([]int32{0, 1})
+	if err := svc.load(context.Background(), []int32{0, 1}); err != nil {
+		t.Fatal(err)
+	}
+	total := uint32(0)
+	for _, rec := range prod.records {
+		var n routingv1.NetworkSize
+		if err := proto.Unmarshal(rec.Value, &n); err != nil || rec.Topic != "routing.network-sizes" {
+			t.Fatalf("unexpected record %+v (%v)", rec, err)
+		}
+		if n.GetAsn() != 64500 || string(rec.Key) != fmt.Sprintf("64500/%d", n.GetDetectorPartition()) ||
+			!rec.ExplicitPartition || rec.Partition != kafka.PartitionForKey([]byte("64500"), 6) || !n.GetSnapshotTime().AsTime().Equal(snapTime) {
+			t.Fatalf("unexpected network size %v key %s partition %d", &n, rec.Key, rec.Partition)
+		}
+		total += n.GetPrefixes()
+	}
+	if len(prod.records) != 2 || total != 30 {
+		t.Fatalf("got %d records summing to %d prefixes; want one per detector partition summing to 30", len(prod.records), total)
 	}
 }

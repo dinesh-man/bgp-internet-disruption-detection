@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/kafka"
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/mrt"
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/prefixtable"
 )
@@ -292,7 +293,7 @@ func buildPartitions(ctx context.Context, files []SnapshotFile, owned []int32, p
 					coverMu.Unlock()
 				}
 				key = rib.Prefix.AppendTo(key[:0])
-				st, ok := states[partitionOf(key, partitions)]
+				st, ok := states[kafka.PartitionForKey(key, partitions)]
 				if !ok {
 					return
 				}

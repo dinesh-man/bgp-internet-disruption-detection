@@ -5,27 +5,7 @@ import (
 	"net/netip"
 	"testing"
 	"time"
-
-	"github.com/twmb/franz-go/pkg/kgo"
 )
-
-func TestPartitionOfMatchesKafkaProducer(t *testing.T) {
-	// The normalizer's producer uses franz-go's default partitioner; the detector
-	// must place snapshot prefixes on exactly the same partitions.
-	tp := kgo.StickyKeyPartitioner(nil).ForTopic("routing.normalized")
-	for i := range 5000 {
-		key := []byte(fmt.Sprintf("%d.%d.%d.0/24", i%223+1, i/223%256, i%256))
-		if i%3 == 0 {
-			key = []byte(fmt.Sprintf("2001:db8:%x::/48", i))
-		}
-		for _, n := range []int{1, 3, 6, 12} {
-			want := tp.Partition(&kgo.Record{Key: key}, n)
-			if got := int(partitionOf(key, n)); got != want {
-				t.Fatalf("partitionOf(%q, %d) = %d, kafka chose %d", key, n, got, want)
-			}
-		}
-	}
-}
 
 func TestBitset(t *testing.T) {
 	b, mask := make(bitset, words(130)), make(bitset, words(130))

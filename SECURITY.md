@@ -38,7 +38,7 @@ In Kubernetes the same rules apply through the pod security context: `runAsNonRo
 
 | Control | Implementation |
 |---|---|
-| Least privilege | One login per service, plus a separate `migrator` login that alone owns the database and applies schema changes (as a deployment step, not at service start-up). Service logins can only read and write rows: `refdata` may select, insert and delete in the `refdata` schema but cannot create, alter or drop tables; `normalizer` belongs to the read-only `refdata_reader` role; `detector` may only select, insert and update its checkpoints. Services never use the superuser. Integration tests verify these denials |
+| Least privilege | One login per service, plus a separate `migrator` login that alone owns the database and applies schema changes (as a deployment step, not at service start-up). Service logins can only read and write rows: `refdata` may select, insert and delete in the `refdata` schema but cannot create, alter or drop tables; `normalizer` belongs to the read-only `refdata_reader` role; `detector` may only select, insert and update its checkpoints; `correlator` may read reference data and read and write rows in the `incidents` schema only. Services never use the superuser. Integration tests verify these denials |
 | No public access | `CONNECT` is revoked from `PUBLIC`; only the service roles may connect |
 | Credentials | Passwords come from environment variables (local development values are clearly marked and overridable; Kubernetes Secrets in production) and are never logged — connection errors omit the URL |
 | PostgreSQL container | Runs as the image's non-root `postgres` user with a read-only filesystem, all capabilities dropped and `no-new-privileges` |

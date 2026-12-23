@@ -24,6 +24,7 @@ type Config struct {
 	KafkaBrokers       []string      // KAFKA_BROKERS
 	InputTopic         string        // INPUT_TOPIC
 	OutputTopic        string        // OUTPUT_TOPIC
+	SizesTopic         string        // SIZES_TOPIC: log-compacted topic for per-network prefix counts
 	ConsumerGroup      string        // CONSUMER_GROUP
 	PostgresURL        string        // POSTGRES_URL: login with access to detector.checkpoints
 	SnapshotBaseURL    string        // SNAPSHOT_BASE_URL
@@ -48,6 +49,7 @@ func LoadConfig() (Config, error) {
 		KafkaBrokers:       platform.Lookup(l, "KAFKA_BROKERS", []string{"localhost:9094"}, platform.List),
 		InputTopic:         platform.Lookup(l, "INPUT_TOPIC", "routing.normalized", platform.String),
 		OutputTopic:        platform.Lookup(l, "OUTPUT_TOPIC", "routing.anomalies", platform.String),
+		SizesTopic:         platform.Lookup(l, "SIZES_TOPIC", "routing.network-sizes", platform.String),
 		ConsumerGroup:      platform.Lookup(l, "CONSUMER_GROUP", "detector", platform.String),
 		PostgresURL:        platform.Lookup(l, "POSTGRES_URL", "", platform.String),
 		SnapshotBaseURL:    platform.Lookup(l, "SNAPSHOT_BASE_URL", "https://data.ris.ripe.net", platform.String),
@@ -87,7 +89,7 @@ func (c Config) Validate() error {
 		errs = append(errs, errors.New("KAFKA_BROKERS and COLLECTORS must not be empty"))
 	}
 	for name, v := range map[string]string{
-		"INPUT_TOPIC": c.InputTopic, "OUTPUT_TOPIC": c.OutputTopic, "CONSUMER_GROUP": c.ConsumerGroup,
+		"INPUT_TOPIC": c.InputTopic, "OUTPUT_TOPIC": c.OutputTopic, "SIZES_TOPIC": c.SizesTopic, "CONSUMER_GROUP": c.ConsumerGroup,
 		"POSTGRES_URL": c.PostgresURL, "SNAPSHOT_BASE_URL": c.SnapshotBaseURL, "SNAPSHOT_DIR": c.SnapshotDir,
 	} {
 		if v == "" {

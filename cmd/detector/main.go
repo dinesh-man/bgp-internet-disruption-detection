@@ -86,6 +86,13 @@ func run() error {
 		return err
 	}
 	svc.SetControl(consumer)
+	sizesCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	sizesPartitions, err := producer.Partitions(sizesCtx, cfg.SizesTopic)
+	cancel()
+	if err != nil {
+		return err
+	}
+	svc.SetNetworkSizes(cfg.SizesTopic, sizesPartitions)
 	components := []platform.Component{svc.Run}
 	if cfg.RPKIURL != "" {
 		rpki := &detector.RPKI{

@@ -1,10 +1,9 @@
-package detector
+package kafka
 
-// partitionOf returns the Kafka partition a record key is written to by the
-// default partitioner of Kafka clients (murmur2, positive, modulo the partition
-// count). The detector needs it to know which snapshot prefixes belong to the
-// partitions it owns.
-func partitionOf(key []byte, partitions int) int32 {
+// PartitionForKey returns the partition a record key is written to by the default
+// partitioner of Kafka clients (murmur2, positive, modulo the partition count),
+// for consumers that must know which keys belong to the partitions they own.
+func PartitionForKey(key []byte, partitions int) int32 {
 	return int32(int(murmur2(key)&0x7fffffff) % partitions) //nolint:gosec // result < partitions
 }
 

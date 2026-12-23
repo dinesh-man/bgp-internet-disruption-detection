@@ -1,0 +1,96 @@
+// Package correlator turns prefix-level anomalies into incidents: a network losing
+// visibility of a large share of its prefixes, or another network announcing its
+// prefixes. Incidents are stored in PostgreSQL with plain-language reports that
+// describe what BGP shows and never state a cause.
+package correlator
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform"
+)
+
+// Rules are the incident rules' parameters.
+type Rules struct {
+	Share         float64       // INCIDENT_SHARE: share of a network's prefixes lost at once...
+	MinPrefixes   int           // INCIDENT_MIN_PREFIXES: ...and at least this many prefixes
+	LargePrefixes int           // LARGE_MIN_PREFIXES: or at least this many prefixes...
+	LargeShare    float64       // LARGE_SHARE: ...and this share (big networks)
+	QuietPeriod   time.Duration // QUIET_PERIOD: an incident closes this long after its last prefix recovered
+	SizeMaxAge    time.Duration // SIZE_MAX_AGE: network sizes from older snapshots are ignored
+}
+
+// Config holds the correlator settings, read from environment variables.
+type Config struct {
+	KafkaBrokers    []string      // KAFKA_BROKERS
+	AnomalyTopic    string        // ANOMALY_TOPIC
+	SizesTopic      string        // SIZES_TOPIC
+	ConsumerGroup   string        // CONSUMER_GROUP
+	PostgresURL     string        // POSTGRES_URL: writes incidents, reads reference data
+	RefdataRefresh  time.Duration // REFDATA_REFRESH
+	Rules           Rules
+	HTTPAddr        string        // HTTP_ADDR
+	LogLevel        slog.Level    // LOG_LEVEL
+	ShutdownTimeout time.Duration // SHUTDOWN_TIMEOUT
+}
+
+// LoadConfig reads the configuration from the environment and validates it.
+func LoadConfig() (Config, error) {
+	l := platform.NewEnvLoader()
+	cfg := Config{
+		KafkaBrokers:   platform.Lookup(l, "KAFKA_BROKERS", []string{"localhost:9094"}, platform.List),
+		AnomalyTopic:   platform.Lookup(l, "ANOMALY_TOPIC", "routing.anomalies", platform.String),
+		SizesTopic:     platform.Lookup(l, "SIZES_TOPIC", "routing.network-sizes", platform.String),
+		ConsumerGroup:  platform.Lookup(l, "CONSUMER_GROUP", "correlator", platform.String),
+		PostgresURL:    platform.Lookup(l, "POSTGRES_URL", "", platform.String),
+		RefdataRefresh: platform.Lookup(l, "REFDATA_REFRESH", 5*time.Minute, platform.Duration),
+		Rules: Rules{
+			Share:         platform.Lookup(l, "INCIDENT_SHARE", 0.5, platform.Float),
+			MinPrefixes:   platform.Lookup(l, "INCIDENT_MIN_PREFIXES", 3, platform.Int),
+			LargePrefixes: platform.Lookup(l, "LARGE_MIN_PREFIXES", 50, platform.Int),
+			LargeShare:    platform.Lookup(l, "LARGE_SHARE", 0.1, platform.Float),
+			QuietPeriod:   platform.Lookup(l, "QUIET_PERIOD", 15*time.Minute, platform.Duration),
+			SizeMaxAge:    platform.Lookup(l, "SIZE_MAX_AGE", 24*time.Hour, platform.Duration),
+		},
+		HTTPAddr:        platform.Lookup(l, "HTTP_ADDR", ":8080", platform.String),
+		LogLevel:        platform.Lookup(l, "LOG_LEVEL", slog.LevelInfo, platform.LogLevel),
+		ShutdownTimeout: platform.Lookup(l, "SHUTDOWN_TIMEOUT", 10*time.Second, platform.Duration),
+	}
+	if err := l.Err(); err != nil {
+		return Config{}, fmt.Errorf("config: %w", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		return Config{}, fmt.Errorf("config: %w", err)
+	}
+	return cfg, nil
+}
+
+// Validate reports every invalid setting.
+func (c Config) Validate() error {
+	var errs []error
+	if len(c.KafkaBrokers) == 0 {
+		errs = append(errs, errors.New("KAFKA_BROKERS must not be empty"))
+	}
+	for name, v := range map[string]string{
+		"ANOMALY_TOPIC": c.AnomalyTopic, "SIZES_TOPIC": c.SizesTopic,
+		"CONSUMER_GROUP": c.ConsumerGroup, "POSTGRES_URL": c.PostgresURL,
+	} {
+		if v == "" {
+			errs = append(errs, fmt.Errorf("%s must not be empty", name))
+		}
+	}
+	r := c.Rules
+	if r.Share <= 0 || r.Share > 1 || r.LargeShare <= 0 || r.LargeShare > 1 {
+		errs = append(errs, errors.New("INCIDENT_SHARE and LARGE_SHARE must be in (0, 1]"))
+	}
+	if r.MinPrefixes < 1 || r.LargePrefixes < 1 {
+		errs = append(errs, errors.New("INCIDENT_MIN_PREFIXES and LARGE_MIN_PREFIXES must be positive"))
+	}
+	if r.QuietPeriod <= 0 || r.SizeMaxAge <= 0 || c.RefdataRefresh <= 0 || c.ShutdownTimeout <= 0 {
+		errs = append(errs, errors.New("QUIET_PERIOD, SIZE_MAX_AGE, REFDATA_REFRESH and SHUTDOWN_TIMEOUT must be positive"))
+	}
+	return errors.Join(errs...)
+}

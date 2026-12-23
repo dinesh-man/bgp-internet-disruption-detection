@@ -35,6 +35,7 @@ services:
       POSTGRES_TEST_URL: postgres://refdata:${REFDATA_DB_PASSWORD:-refdata-local-only}@postgres:5432/bgp_test?sslmode=disable
       POSTGRES_TEST_READER_URL: postgres://normalizer:${NORMALIZER_DB_PASSWORD:-normalizer-local-only}@postgres:5432/bgp_test?sslmode=disable
       POSTGRES_TEST_DETECTOR_URL: postgres://detector:${DETECTOR_DB_PASSWORD:-detector-local-only}@postgres:5432/bgp_test?sslmode=disable
+      POSTGRES_TEST_CORRELATOR_URL: postgres://correlator:${CORRELATOR_DB_PASSWORD:-correlator-local-only}@postgres:5432/bgp_test?sslmode=disable
     volumes:
       - ..:/workspace
       - go-mod-cache:/go/pkg/mod
@@ -99,6 +100,9 @@ services:
         create routing.dlq 1 retention.bytes=67108864,retention.ms=604800000,segment.bytes=16777216
         # routing.anomalies: low volume; 6 partitions x 64 MiB maximum, 7 days, 16 MiB segments
         create routing.anomalies 6 retention.bytes=67108864,retention.ms=604800000,segment.bytes=16777216
+        # routing.network-sizes: log-compacted (latest count per key kept forever), co-partitioned
+        # with routing.anomalies; segments roll hourly so compaction can run
+        create routing.network-sizes 6 cleanup.policy=compact,segment.ms=3600000,segment.bytes=16777216
 
   # PostgreSQL 18. Local-only passwords below can be overridden in deploy/.env.
   # Inside the compose network: postgres:5432. From the host: localhost:5433.
@@ -152,6 +156,7 @@ services:
       REFDATA_DB_PASSWORD: ${REFDATA_DB_PASSWORD:-refdata-local-only}
       NORMALIZER_DB_PASSWORD: ${NORMALIZER_DB_PASSWORD:-normalizer-local-only}
       DETECTOR_DB_PASSWORD: ${DETECTOR_DB_PASSWORD:-detector-local-only}
+      CORRELATOR_DB_PASSWORD: ${CORRELATOR_DB_PASSWORD:-correlator-local-only}
     volumes:
       - ./postgres-logins.sh:/postgres-logins.sh:ro
 
@@ -281,6 +286,26 @@ services:
       - detector-cache:/var/cache/app   # RIS snapshots (~3.5 GB), kept across restarts
     ports:
       - "8083:8080"            # health and metrics: http://localhost:8083/metrics
+
+  correlator:
+    <<: *go-service
+    build:
+      <<: *go-build
+      args:
+        SERVICE: correlator
+    image: bgp-disruption/correlator:local
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BROKERS: kafka:9092
+      POSTGRES_URL: postgres://correlator:${CORRELATOR_DB_PASSWORD:-correlator-local-only}@postgres:5432/bgp?sslmode=disable
+      LOG_LEVEL: info
+      GOMEMLIMIT: 320MiB       # Go GC target, below the 384M container limit
+    ports:
+      - "8084:8080"            # health and metrics: http://localhost:8084/metrics
 
 volumes:
   go-mod-cache:

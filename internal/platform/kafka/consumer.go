@@ -70,6 +70,10 @@ type ConsumerConfig struct {
 	// Assignment, when set, hands partition positions to the caller: offsets are
 	// never committed. Only a single topic is supported in this mode.
 	Assignment AssignmentHandler
+	// OnRevoked, when set (and Assignment is not), is told which partitions were
+	// revoked or lost, so per-partition state can be dropped. Offsets are still
+	// committed as usual.
+	OnRevoked func(partitions []int32)
 }
 
 // Consumer reads topics as a member of a consumer group with at-least-once
@@ -92,6 +96,18 @@ func NewConsumer(cfg ConsumerConfig) (*Consumer, error) {
 		return nil, errors.New("kafka consumer: assignment handling supports one topic")
 	}
 	var opts []kgo.Opt
+	if f := cfg.OnRevoked; f != nil && cfg.Assignment == nil {
+		hook := func(_ context.Context, _ *kgo.Client, m map[string][]int32) {
+			var parts []int32
+			for _, ps := range m {
+				parts = append(parts, ps...)
+			}
+			if len(parts) > 0 {
+				f(parts)
+			}
+		}
+		opts = append(opts, kgo.OnPartitionsRevoked(hook), kgo.OnPartitionsLost(hook))
+	}
 	if h := cfg.Assignment; h != nil {
 		topic := cfg.Topics[0]
 		opts = append(opts,

@@ -1,0 +1,24 @@
+syntax = "proto3";
+
+package routing.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/dinesh-man/bgp-internet-disruption-detection/proto/routing/v1;routingv1";
+
+// NetworkSize is one record on the log-compacted routing.network-sizes topic: how
+// many prefixes a network normally originates, counted by one detector partition.
+// A network's size is the sum over all detector partitions. Only prefixes that
+// enough full-table peers see to judge visibility are counted.
+//
+// The record key is "<asn>/<detector_partition>", so compaction keeps the latest
+// count per network and partition; records are placed in the partition of the key
+// "<asn>", the same as the network's anomalies on routing.anomalies.
+message NetworkSize {
+  uint32 asn = 1;
+  // Partition of routing.normalized whose prefixes were counted.
+  int32 detector_partition = 2;
+  uint32 prefixes = 3;
+  // Time of the RIS snapshot the count was taken from.
+  google.protobuf.Timestamp snapshot_time = 4;
+}

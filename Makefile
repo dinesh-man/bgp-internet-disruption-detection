@@ -1,5 +1,5 @@
 COMPOSE  := docker compose -f deploy/compose.yaml
-SERVICES := ingestor refdata normalizer detector
+SERVICES := ingestor refdata normalizer detector correlator
 VERSION  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
 
 .DEFAULT_GOAL := help
