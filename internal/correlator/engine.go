@@ -34,6 +34,7 @@ type anomaly struct {
 	visible    int
 	rpki       string
 	warming    bool
+	resolution string // recovered or new_normal, once ended
 }
 
 func (a *anomaly) open() bool { return a.endedAt.IsZero() }
@@ -54,6 +55,7 @@ type incident struct {
 	quietSince      time.Time // when current last dropped to zero
 	warming         bool
 	summary         string
+	evidenceHash    string
 }
 
 // networkState is everything open for one affected network.
@@ -118,7 +120,7 @@ func (e *Engine) Apply(r *routingv1.Anomaly) {
 	}
 	n := e.network(r.GetOriginAsn())
 	if !started {
-		e.end(n, r.GetAnomalyId(), observed)
+		e.end(n, r.GetAnomalyId(), observed, resolutionName(r.GetResolution()))
 		return
 	}
 	if _, ok := n.open[r.GetAnomalyId()]; ok {
@@ -255,14 +257,14 @@ func (e *Engine) attach(inc *incident, a *anomaly) {
 }
 
 // end records that an anomaly ended.
-func (e *Engine) end(n *networkState, id string, at time.Time) {
+func (e *Engine) end(n *networkState, id string, at time.Time, resolution string) {
 	a, ok := n.open[id]
 	if !ok {
 		e.stats.Duplicates++
 		return
 	}
 	delete(n.open, id)
-	a.endedAt = at
+	a.endedAt, a.resolution = at, resolution
 	e.ended[id] = at
 	e.dirtyAnomalies[id] = a
 	if inc := e.incidentOf(n, a); inc != nil {
@@ -366,6 +368,9 @@ func incidentID(kind string, asn, newOrigin uint32, start time.Time) string {
 // restore installs state loaded from the store.
 func (e *Engine) restore(l State) {
 	for _, inc := range l.incidents {
+		if inc.evidenceHash == "" {
+			e.dirtyIncidents[inc.id] = inc // opened before evidence existed: write it now
+		}
 		n := e.network(inc.asn)
 		if inc.kind == kindVisibility {
 			n.vis = inc
@@ -387,4 +392,11 @@ func (e *Engine) restore(l State) {
 			e.wm = at
 		}
 	}
+}
+
+func resolutionName(r routingv1.Resolution) string {
+	if r == routingv1.Resolution_RESOLUTION_NEW_NORMAL {
+		return "new_normal"
+	}
+	return "recovered"
 }

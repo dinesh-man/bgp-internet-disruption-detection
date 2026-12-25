@@ -36,6 +36,7 @@ services:
       POSTGRES_TEST_READER_URL: postgres://normalizer:${NORMALIZER_DB_PASSWORD:-normalizer-local-only}@postgres:5432/bgp_test?sslmode=disable
       POSTGRES_TEST_DETECTOR_URL: postgres://detector:${DETECTOR_DB_PASSWORD:-detector-local-only}@postgres:5432/bgp_test?sslmode=disable
       POSTGRES_TEST_CORRELATOR_URL: postgres://correlator:${CORRELATOR_DB_PASSWORD:-correlator-local-only}@postgres:5432/bgp_test?sslmode=disable
+      MONGO_TEST_URL: mongodb://correlator:${CORRELATOR_MONGO_PASSWORD:-correlator-mongo-local-only}@mongo:27017/evidence_test?authSource=evidence
     volumes:
       - ..:/workspace
       - go-mod-cache:/go/pkg/mod
@@ -287,6 +288,58 @@ services:
     ports:
       - "8083:8080"            # health and metrics: http://localhost:8083/metrics
 
+  # MongoDB 8: evidence documents for incidents (see ADR-0005). Inside the compose
+  # network: mongo:27017. From the host: localhost:27018. Authentication is on; the
+  # root login exists only for setup, services use their own users (mongo-init).
+  mongo:
+    image: mongo:8.0.40@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
+    command: ["--wiredTigerCacheSizeGB", "0.25"]   # small cache for local use
+    restart: unless-stopped
+    user: "999:999"              # the image's non-root mongodb user
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-mongo-root-local-only}
+    ports:
+      - "27018:27017"
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 768M
+
+  # Creates MongoDB users, the validated evidence collection and its indexes (TTL
+  # included), then exits. Idempotent, so it runs on every start.
+  mongo-init:
+    image: mongo:8.0.40@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
+    restart: "no"
+    user: "999:999"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      mongo:
+        condition: service_healthy
+    entrypoint: ["sh", "-c", "HOME=/tmp exec mongosh --quiet --host mongo -u root -p \"$$MONGO_ROOT_PASSWORD\" --authenticationDatabase admin /mongo-init.js"]
+    environment:
+      MONGO_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-mongo-root-local-only}
+      CORRELATOR_MONGO_PASSWORD: ${CORRELATOR_MONGO_PASSWORD:-correlator-mongo-local-only}
+    volumes:
+      - ./mongo-init.js:/mongo-init.js:ro
+
   correlator:
     <<: *go-service
     build:
@@ -299,8 +352,11 @@ services:
         condition: service_completed_successfully
       migrate:
         condition: service_completed_successfully
+      mongo-init:
+        condition: service_completed_successfully
     environment:
       KAFKA_BROKERS: kafka:9092
+      MONGO_URL: mongodb://correlator:${CORRELATOR_MONGO_PASSWORD:-correlator-mongo-local-only}@mongo:27017/evidence?authSource=evidence
       POSTGRES_URL: postgres://correlator:${CORRELATOR_DB_PASSWORD:-correlator-local-only}@postgres:5432/bgp?sslmode=disable
       LOG_LEVEL: info
       GOMEMLIMIT: 320MiB       # Go GC target, below the 384M container limit
@@ -315,3 +371,4 @@ volumes:
   postgres-data:
   detector-cache:
   routinator-cache:
+  mongo-data:

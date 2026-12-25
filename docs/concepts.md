@@ -123,6 +123,7 @@ Everything else is reported with its RPKI result as evidence: **invalid** (a rul
   - **D2 — traffic blocked inside the ISPs:** routes stay announced but traffic is dropped, or specific apps are blocked. **Not visible in BGP.**
 - **What the pipeline does:**
   - **D1:** detects that *several networks registered in the same country lost visibility at the same time* — a pattern unusual for an accident. Report: *"Simultaneous visibility loss across 3 networks registered in India from 10:00 UTC. Cause: not established."* The project **never** claims "government shutdown"; it provides verifiable technical evidence that journalists and digital-rights groups can connect with orders and reports.
+  - *Seen in the live data:* on 22 December, 8 of the 17 networks registered in Chad — including Airtel Tchad and Millicom Chad — lost visibility within the same few seconds. BGP cannot tell whether an international link failed or the networks were ordered offline, and the report does not guess; it records which networks, how much of the country's address space, when, and with what evidence.
   - **D2:** not detectable from routing data, and the report says so. Measurements such as OONI and IODA are needed.
 - **What this solves:** independent, reproducible technical evidence for routing-level shutdowns — most valuable when a shutdown is denied.
 

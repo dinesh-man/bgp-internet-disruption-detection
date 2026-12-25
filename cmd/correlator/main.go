@@ -31,6 +31,8 @@ type lookups struct {
 	*correlator.Networks
 }
 
+func (l lookups) CountryPrefixes() map[string]int { return l.Networks.CountryPrefixes(l.Size) }
+
 func run() error {
 	cfg, err := correlator.LoadConfig()
 	if err != nil {
@@ -60,8 +62,18 @@ func run() error {
 		return err
 	}
 
+	evidence, err := correlator.ConnectEvidence(ctx, cfg.MongoURL)
+	if err != nil {
+		return err
+	}
+	defer evidence.Close(context.Background()) //nolint:errcheck // best effort on shutdown
+
 	lk := lookups{sizes, networks}
 	svc := correlator.NewService(correlator.NewEngine(cfg.Rules, lk), correlator.NewStore(pool), lk, partitions, metrics, log)
+	svc.SetEvidence(evidence, cfg.Retention)
+	rollup := &correlator.CountryRollup{
+		Pool: pool, Evidence: evidence, Lookups: lk, Rules: cfg.Rules, Retention: cfg.Retention, Metrics: metrics, Log: log,
+	}
 	consumer, err := kafka.NewConsumer(kafka.ConsumerConfig{
 		Brokers:   cfg.KafkaBrokers,
 		Group:     cfg.ConsumerGroup,
@@ -86,7 +98,7 @@ func run() error {
 		}
 	}
 	health := platform.NewHealthServer(cfg.HTTPAddr, reg, map[string]platform.ReadinessCheck{
-		"kafka": consumer.Ping, "lookups": ready,
+		"kafka": consumer.Ping, "lookups": ready, "mongodb": evidence.Ping,
 	}, log)
 
 	log.Info("starting", "input", cfg.AnomalyTopic, "sizes", cfg.SizesTopic, "partitions", partitions, "rules", fmt.Sprintf("%+v", cfg.Rules))
@@ -112,5 +124,9 @@ func run() error {
 			return consumer.Run(ctx, svc)
 		},
 		func(ctx context.Context) error { return svc.RunCleanup(ctx, time.Hour) },
+		func(ctx context.Context) error {
+			<-sizesReader.CaughtUp() // country totals need network sizes
+			return rollup.Run(ctx, time.Minute)
+		},
 	)
 }

@@ -365,3 +365,42 @@ func TestServicePublishesNetworkSizes(t *testing.T) {
 		t.Fatalf("got %d records summing to %d prefixes; want one per detector partition summing to 30", len(prod.records), total)
 	}
 }
+
+func TestLongOpenAnomaliesEndAsNewNormal(t *testing.T) {
+	th := testThresholds
+	th.NewNormalAfter = 24 * time.Hour
+	old, keys, prefix := newTestState(20)
+	for i := range 20 {
+		old.withdraw(prefix, keys[i], at(0), rules{th: th})
+	}
+	old.advance(at(60), rules{th: th}, func(transition) {})
+	gone := netip.MustParsePrefix("198.51.100.0/24")
+	for i := range 20 {
+		old.addSnapshotRoute(gone, i, 64501)
+		old.withdraw(gone, keys[i], at(0), rules{th: th})
+	}
+	old.advance(at(86_400), rules{th: th}, func(transition) {}) // a day later
+
+	// The new snapshot still has the first prefix (an outage that is merely long)
+	// but no longer the second (withdrawn for good).
+	fresh := newPartitionState(0, old.peers, time.Unix(0, at(86_400)))
+	for i := range 20 {
+		fresh.addSnapshotRoute(prefix, i, 64500)
+	}
+	ended := carryOver(old, fresh, th)
+	if len(ended) != 1 || ended[0].prefix != gone || !ended[0].newNormal || ended[0].started {
+		t.Fatalf("want only the withdrawn prefix ended as new normal, got %+v", ended)
+	}
+	if fresh.status[fresh.index[prefix]] != statusLost {
+		t.Error("an open anomaly still visible in the snapshot must be carried over")
+	}
+	if _, ok := fresh.index[gone]; ok {
+		t.Error("the ended anomaly must not be carried into the new state")
+	}
+
+	// Younger than the limit: carried over even though the snapshot lacks it.
+	young := carryOver(old, newPartitionState(0, old.peers, time.Unix(0, 0)), Thresholds{MinBaselinePeers: 10, NewNormalAfter: 48 * time.Hour})
+	if len(young) != 0 {
+		t.Fatalf("anomalies younger than the limit ended: %+v", young)
+	}
+}

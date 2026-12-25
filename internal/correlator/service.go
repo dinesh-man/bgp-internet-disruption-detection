@@ -33,6 +33,15 @@ type Service struct {
 
 	mu     sync.Mutex // the engine is not concurrent; anomaly volume is low
 	loaded map[int32]bool
+
+	evidence  EvidenceSaver
+	retention time.Duration
+}
+
+// SetEvidence enables writing evidence documents, kept for retention after an
+// incident closes.
+func (s *Service) SetEvidence(e EvidenceSaver, retention time.Duration) {
+	s.evidence, s.retention = e, retention
 }
 
 // NewService creates a service.
@@ -82,6 +91,19 @@ func (s *Service) Flush(ctx context.Context) error {
 	defer s.mu.Unlock()
 	s.engine.Advance()
 	anomalies, incidents := s.engine.changes()
+	// Evidence first: both writes are idempotent, and the incident row stores the
+	// evidence's content hash, so after a crash between them a retry repeats both.
+	if s.evidence != nil && len(incidents) > 0 {
+		writes := make([]EvidenceWrite, 0, len(incidents))
+		for _, inc := range incidents {
+			w := networkEvidence(inc, s.lookups, s.engine.rules, s.retention)
+			inc.evidenceHash = w.Doc.ContentHash
+			writes = append(writes, w)
+		}
+		if err := s.evidence.Save(ctx, writes); err != nil {
+			return err
+		}
+	}
 	if err := s.store.Save(ctx, anomalies, incidents, s.lookups); err != nil {
 		return err
 	}

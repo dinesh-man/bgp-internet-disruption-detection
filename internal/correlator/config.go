@@ -21,6 +21,10 @@ type Rules struct {
 	LargeShare    float64       // LARGE_SHARE: ...and this share (big networks)
 	QuietPeriod   time.Duration // QUIET_PERIOD: an incident closes this long after its last prefix recovered
 	SizeMaxAge    time.Duration // SIZE_MAX_AGE: network sizes from older snapshots are ignored
+
+	CountryMinNetworks int           // COUNTRY_MIN_NETWORKS: networks of one country...
+	CountryWindow      time.Duration // COUNTRY_WINDOW: ...whose incidents start within this time...
+	CountryShare       float64       // COUNTRY_SHARE: ...and together hold this share of the country's prefixes
 }
 
 // Config holds the correlator settings, read from environment variables.
@@ -31,6 +35,8 @@ type Config struct {
 	ConsumerGroup   string        // CONSUMER_GROUP
 	PostgresURL     string        // POSTGRES_URL: writes incidents, reads reference data
 	RefdataRefresh  time.Duration // REFDATA_REFRESH
+	MongoURL        string        // MONGO_URL: evidence database, e.g. mongodb://user:pass@mongo:27017/evidence?authSource=evidence
+	Retention       time.Duration // EVIDENCE_RETENTION: evidence documents expire this long after the incident closed
 	Rules           Rules
 	HTTPAddr        string        // HTTP_ADDR
 	LogLevel        slog.Level    // LOG_LEVEL
@@ -47,6 +53,8 @@ func LoadConfig() (Config, error) {
 		ConsumerGroup:  platform.Lookup(l, "CONSUMER_GROUP", "correlator", platform.String),
 		PostgresURL:    platform.Lookup(l, "POSTGRES_URL", "", platform.String),
 		RefdataRefresh: platform.Lookup(l, "REFDATA_REFRESH", 5*time.Minute, platform.Duration),
+		MongoURL:       platform.Lookup(l, "MONGO_URL", "", platform.String),
+		Retention:      platform.Lookup(l, "EVIDENCE_RETENTION", 365*24*time.Hour, platform.Duration),
 		Rules: Rules{
 			Share:         platform.Lookup(l, "INCIDENT_SHARE", 0.5, platform.Float),
 			MinPrefixes:   platform.Lookup(l, "INCIDENT_MIN_PREFIXES", 3, platform.Int),
@@ -54,6 +62,10 @@ func LoadConfig() (Config, error) {
 			LargeShare:    platform.Lookup(l, "LARGE_SHARE", 0.1, platform.Float),
 			QuietPeriod:   platform.Lookup(l, "QUIET_PERIOD", 15*time.Minute, platform.Duration),
 			SizeMaxAge:    platform.Lookup(l, "SIZE_MAX_AGE", 24*time.Hour, platform.Duration),
+
+			CountryMinNetworks: platform.Lookup(l, "COUNTRY_MIN_NETWORKS", 3, platform.Int),
+			CountryWindow:      platform.Lookup(l, "COUNTRY_WINDOW", 30*time.Minute, platform.Duration),
+			CountryShare:       platform.Lookup(l, "COUNTRY_SHARE", 0.1, platform.Float),
 		},
 		HTTPAddr:        platform.Lookup(l, "HTTP_ADDR", ":8080", platform.String),
 		LogLevel:        platform.Lookup(l, "LOG_LEVEL", slog.LevelInfo, platform.LogLevel),
@@ -76,7 +88,7 @@ func (c Config) Validate() error {
 	}
 	for name, v := range map[string]string{
 		"ANOMALY_TOPIC": c.AnomalyTopic, "SIZES_TOPIC": c.SizesTopic,
-		"CONSUMER_GROUP": c.ConsumerGroup, "POSTGRES_URL": c.PostgresURL,
+		"CONSUMER_GROUP": c.ConsumerGroup, "POSTGRES_URL": c.PostgresURL, "MONGO_URL": c.MongoURL,
 	} {
 		if v == "" {
 			errs = append(errs, fmt.Errorf("%s must not be empty", name))
@@ -89,8 +101,11 @@ func (c Config) Validate() error {
 	if r.MinPrefixes < 1 || r.LargePrefixes < 1 {
 		errs = append(errs, errors.New("INCIDENT_MIN_PREFIXES and LARGE_MIN_PREFIXES must be positive"))
 	}
-	if r.QuietPeriod <= 0 || r.SizeMaxAge <= 0 || c.RefdataRefresh <= 0 || c.ShutdownTimeout <= 0 {
-		errs = append(errs, errors.New("QUIET_PERIOD, SIZE_MAX_AGE, REFDATA_REFRESH and SHUTDOWN_TIMEOUT must be positive"))
+	if r.QuietPeriod <= 0 || r.SizeMaxAge <= 0 || c.RefdataRefresh <= 0 || c.ShutdownTimeout <= 0 || c.Retention <= 0 {
+		errs = append(errs, errors.New("QUIET_PERIOD, SIZE_MAX_AGE, REFDATA_REFRESH, SHUTDOWN_TIMEOUT and EVIDENCE_RETENTION must be positive"))
+	}
+	if r.CountryMinNetworks < 2 || r.CountryWindow <= 0 || r.CountryShare <= 0 || r.CountryShare > 1 {
+		errs = append(errs, errors.New("COUNTRY_MIN_NETWORKS must be at least 2, COUNTRY_WINDOW positive and COUNTRY_SHARE in (0, 1]"))
 	}
 	return errors.Join(errs...)
 }

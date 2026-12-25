@@ -26,6 +26,8 @@ message Anomaly {
   google.protobuf.Timestamp started_at = 6;
   // When the change was confirmed (STARTED) or the prefix recovered (ENDED).
   google.protobuf.Timestamp observed_at = 7;
+  // For ENDED records: why the anomaly ended.
+  Resolution resolution = 8;
 
   oneof evidence {
     VisibilityEvidence visibility = 10;
@@ -81,6 +83,17 @@ enum RpkiState {
   RPKI_STATE_INVALID = 3;
   // No RPKI record covers the prefix.
   RPKI_STATE_NOT_FOUND = 4;
+}
+
+// Resolution says why an anomaly ended.
+enum Resolution {
+  RESOLUTION_UNSPECIFIED = 0;
+  // Visibility returned, or the unexpected origin disappeared.
+  RESOLUTION_RECOVERED = 1;
+  // Still open after the configured time (24 h by default) while the newest RIS
+  // snapshot shows the same situation (the prefix is not announced, or the new
+  // origin is now the usual one): treated as the new normal, not as an outage.
+  RESOLUTION_NEW_NORMAL = 2;
 }
 
 // AnomalyPhase says whether the anomaly began or ended.

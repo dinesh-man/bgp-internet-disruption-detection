@@ -29,6 +29,7 @@ type Thresholds struct {
 	Hold             time.Duration // how long a crossing must last before it counts
 	OriginMinPeers   int           // an unexpected origin must be used by at least this many peers...
 	OriginShare      float64       // ...and by at least this share of the peers considered
+	NewNormalAfter   time.Duration // open anomalies the newest snapshot confirms end as the new normal after this long
 }
 
 // ruleVersion identifies the detection rules recorded in each anomaly.
@@ -62,6 +63,7 @@ type transition struct {
 	rpki      rpkiState
 	inPath    bool
 	covering  netip.Prefix
+	newNormal bool // ended because the situation became the new normal
 }
 
 // id returns the anomaly's deterministic identifier.

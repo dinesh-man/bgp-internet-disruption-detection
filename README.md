@@ -128,7 +128,7 @@ Each program is built into its own container image and scales independently. Ser
 - [x] **Step 4a** — `detector`: RIS snapshot bootstrap, per-prefix peer bitsets, peer up/down handling, visibility-loss anomalies, checkpoints in PostgreSQL
 - [x] **Step 4b** — `detector`: origin changes and sub-prefix announcements by other networks, RPKI validation (Routinator), legitimate cases suppressed
 - [x] **Step 5a** — `correlator`: network incidents (visibility loss, possible hijack), sibling networks recognised, network sizes over a compacted topic, incidents and reports in PostgreSQL
-- [ ] **Step 5b** — `correlator`: country incidents, evidence documents in MongoDB with content hash
+- [x] **Step 5b** — `correlator`: country incidents, evidence documents in MongoDB with content hash and expiry; long-open anomalies confirmed by a new snapshot end as the new normal
 - [ ] **Step 6** — Historical replay and validation (e.g. the October 2021 Facebook outage), including filling the detector's first-start gap from RIPE's 5-minute update files — *pipeline complete*
 - [ ] **Step 7** — `api` and `notifier`
 - [ ] **Step 8** — Kubernetes deployment: Helm, KEDA autoscaling on consumer lag, observability
@@ -167,7 +167,7 @@ make dev-shell         # open a shell inside the dev container
 make help              # list all targets
 ```
 
-Any Go target can be run from the host as `make dev-<target>` (for example `make dev-test`). Health and metrics: ingestor at <http://localhost:8081/metrics>, normalizer at <http://localhost:8082/metrics>, detector at <http://localhost:8083/metrics>, correlator at <http://localhost:8084/metrics> (and `/readyz` on each). Incidents are in the `incidents` schema (DBeaver: `migrator` login). The detector's first start downloads the RIS snapshots (~3.4 GB) into a cache volume and takes several minutes; later restarts resume from a checkpoint. After changing a `.proto` file, run `make dev-generate` and commit the generated code. PostgreSQL is reachable from the host on `localhost:5433` (database `bgp`); local passwords are development-only defaults in [deploy/compose.yaml](deploy/compose.yaml) and can be overridden in `deploy/.env`.
+Any Go target can be run from the host as `make dev-<target>` (for example `make dev-test`). Health and metrics: ingestor at <http://localhost:8081/metrics>, normalizer at <http://localhost:8082/metrics>, detector at <http://localhost:8083/metrics>, correlator at <http://localhost:8084/metrics> (and `/readyz` on each). Incidents are in the `incidents` schema (DBeaver: `migrator` login); their evidence is in MongoDB on `localhost:27018`, database `evidence` (local root login `root` / `mongo-root-local-only`). The detector's first start downloads the RIS snapshots (~3.4 GB) into a cache volume and takes several minutes; later restarts resume from a checkpoint. After changing a `.proto` file, run `make dev-generate` and commit the generated code. PostgreSQL is reachable from the host on `localhost:5433` (database `bgp`); local passwords are development-only defaults in [deploy/compose.yaml](deploy/compose.yaml) and can be overridden in `deploy/.env`.
 
 ### Live feed and disk usage
 

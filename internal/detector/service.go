@@ -275,7 +275,7 @@ func (s *Service) load(ctx context.Context, parts []int32) error {
 		}
 		s.metrics.Checkpoints.WithLabelValues("snapshot").Add(float64(len(need)))
 	}
-	s.install(ready)
+	s.install(ctx, ready)
 	return nil
 }
 
@@ -365,12 +365,30 @@ func (s *Service) publishNetworkSizes(ctx context.Context, states map[int32]*par
 }
 
 // carryOver copies open anomalies (status, timing and baseline) from old to new,
-// so a baseline taken from a snapshot during an outage does not hide it.
-func carryOver(old, st *partitionState) {
+// so a baseline taken from a snapshot during an outage does not hide it — except
+// anomalies open for at least th.NewNormalAfter whose situation the new snapshot
+// confirms (the prefix is not announced, or the new origin is now expected). Those
+// are returned as ended with resolution "new normal" instead of staying open forever.
+func carryOver(old, st *partitionState, th Thresholds) []transition {
+	var ended []transition
+	aged := func(started int64) bool {
+		return th.NewNormalAfter > 0 && old.watermark-started >= th.NewNormalAfter.Nanoseconds()
+	}
 	for id := range old.watch {
 		s := old.status[id]
 		if s != statusLost && s != statusRecovering {
 			continue
+		}
+		if aged(old.startedAt[id]) {
+			nid, ok := st.index[old.prefixes[id]]
+			if !ok || st.baseline(nid).andCount(st.up) < th.MinBaselinePeers {
+				ended = append(ended, transition{
+					kind: kindVisibility, prefix: old.prefixes[id], origin: old.origin[id],
+					startedAt: old.startedAt[id], observed: old.watermark, newNormal: true,
+					baseline: old.baseline(id).andCount(old.up), visible: old.now(id).andCount(old.up),
+				})
+				continue
+			}
 		}
 		nid := st.lookupOrAdd(old.prefixes[id])
 		nb := st.baseline(nid)
@@ -387,6 +405,18 @@ func carryOver(old, st *partitionState) {
 	}
 	for a, id := range old.altWatch {
 		if a.status != statusLost && a.status != statusRecovering {
+			continue
+		}
+		if nid, ok := st.index[old.prefixes[id]]; ok && aged(a.startedAt) && st.expected(nid, a.asn) {
+			tr := transition{
+				kind: kindOrigin, prefix: old.prefixes[id], origin: old.origin[id], newOrigin: a.asn,
+				startedAt: a.startedAt, observed: old.watermark, newNormal: true, inPath: a.inPath,
+				visible: a.peers.andCount(old.up), baseline: old.considered(id),
+			}
+			if c, sub := old.cover[id]; sub {
+				tr.kind, tr.covering = kindSubprefix, c
+			}
+			ended = append(ended, tr)
 			continue
 		}
 		nid := st.lookupOrAdd(old.prefixes[id])
@@ -407,12 +437,15 @@ func carryOver(old, st *partitionState) {
 		st.alt[nid] = append(st.alt[nid], na)
 		st.altWatch[na] = nid
 	}
+	return ended
 }
 
 // install makes loaded states live, carrying over open anomalies from any state
-// they replace, and resumes their partitions.
-func (s *Service) install(states map[int32]*partitionState) {
+// they replace (publishing the ones that became the new normal), and resumes
+// their partitions.
+func (s *Service) install(ctx context.Context, states map[int32]*partitionState) {
 	offsets := map[int32]int64{}
+	r := s.rules()
 	s.mu.Lock()
 	for p, st := range states {
 		o := s.owned[p]
@@ -421,7 +454,13 @@ func (s *Service) install(states map[int32]*partitionState) {
 		}
 		o.mu.Lock()
 		if o.state != nil {
-			carryOver(o.state, st)
+			ended := carryOver(o.state, st, r.th)
+			for _, tr := range ended {
+				s.publish(ctx, st, tr, kafka.Message{Partition: p, Offset: st.offset}, r)
+			}
+			if len(ended) > 0 {
+				s.log.Info("long-open anomalies ended as the new normal", "partition", p, "count", len(ended))
+			}
 		}
 		o.state = st
 		o.mu.Unlock()
@@ -461,7 +500,7 @@ func (s *Service) refresh(ctx context.Context) error {
 		return err
 	}
 	s.control.Pause(s.cfg.InputTopic, parts)
-	s.install(states)
+	s.install(ctx, states)
 	return nil
 }
 
@@ -624,13 +663,18 @@ var (
 func (s *Service) publish(ctx context.Context, st *partitionState, tr transition, src kafka.Message, r rules) {
 	th := r.th
 	phase := routingv1.AnomalyPhase_ANOMALY_PHASE_ENDED
-	if tr.started {
-		phase = routingv1.AnomalyPhase_ANOMALY_PHASE_STARTED
+	resolution := routingv1.Resolution_RESOLUTION_RECOVERED
+	switch {
+	case tr.started:
+		phase, resolution = routingv1.AnomalyPhase_ANOMALY_PHASE_STARTED, routingv1.Resolution_RESOLUTION_UNSPECIFIED
+	case tr.newNormal:
+		resolution = routingv1.Resolution_RESOLUTION_NEW_NORMAL
 	}
 	a := &routingv1.Anomaly{
 		AnomalyId:  tr.id(),
 		Kind:       kindToProto[tr.kind],
 		Phase:      phase,
+		Resolution: resolution,
 		Prefix:     tr.prefix.String(),
 		OriginAsn:  tr.origin,
 		StartedAt:  timestamppb.New(time.Unix(0, tr.startedAt)),

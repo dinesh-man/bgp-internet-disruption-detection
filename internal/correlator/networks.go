@@ -58,6 +58,20 @@ func (n *Networks) Siblings(a, b uint32) bool {
 	return oa != "" && oa == ob
 }
 
+// CountryPrefixes returns, per registered country, the sum of its networks'
+// normal prefix counts.
+func (n *Networks) CountryPrefixes(size func(asn uint32) int) map[string]int {
+	out := map[string]int{}
+	if m := n.byASN.Load(); m != nil {
+		for asn, nw := range *m {
+			if nw.Country != "" {
+				out[nw.Country] += size(asn)
+			}
+		}
+	}
+	return out
+}
+
 func normaliseOrg(s string) string {
 	return strings.Join(strings.Fields(strings.ToLower(s)), " ")
 }

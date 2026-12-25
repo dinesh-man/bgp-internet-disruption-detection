@@ -66,6 +66,7 @@ func LoadConfig() (Config, error) {
 			Hold:             platform.Lookup(l, "HOLD", 60*time.Second, platform.Duration),
 			OriginMinPeers:   platform.Lookup(l, "ORIGIN_MIN_PEERS", 10, platform.Int),
 			OriginShare:      platform.Lookup(l, "ORIGIN_SHARE", 0.2, platform.Float),
+			NewNormalAfter:   platform.Lookup(l, "NEW_NORMAL_AFTER", 24*time.Hour, platform.Duration),
 		},
 		RPKIURL:         platform.Lookup(l, "RPKI_URL", "http://routinator:8323/csv", platform.String),
 		RPKIRefresh:     platform.Lookup(l, "RPKI_REFRESH", 10*time.Minute, platform.Duration),

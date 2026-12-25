@@ -139,6 +139,60 @@ func (RpkiState) EnumDescriptor() ([]byte, []int) {
 	return file_routing_v1_anomaly_proto_rawDescGZIP(), []int{1}
 }
 
+// Resolution says why an anomaly ended.
+type Resolution int32
+
+const (
+	Resolution_RESOLUTION_UNSPECIFIED Resolution = 0
+	// Visibility returned, or the unexpected origin disappeared.
+	Resolution_RESOLUTION_RECOVERED Resolution = 1
+	// Still open after the configured time (24 h by default) while the newest RIS
+	// snapshot shows the same situation (the prefix is not announced, or the new
+	// origin is now the usual one): treated as the new normal, not as an outage.
+	Resolution_RESOLUTION_NEW_NORMAL Resolution = 2
+)
+
+// Enum value maps for Resolution.
+var (
+	Resolution_name = map[int32]string{
+		0: "RESOLUTION_UNSPECIFIED",
+		1: "RESOLUTION_RECOVERED",
+		2: "RESOLUTION_NEW_NORMAL",
+	}
+	Resolution_value = map[string]int32{
+		"RESOLUTION_UNSPECIFIED": 0,
+		"RESOLUTION_RECOVERED":   1,
+		"RESOLUTION_NEW_NORMAL":  2,
+	}
+)
+
+func (x Resolution) Enum() *Resolution {
+	p := new(Resolution)
+	*p = x
+	return p
+}
+
+func (x Resolution) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Resolution) Descriptor() protoreflect.EnumDescriptor {
+	return file_routing_v1_anomaly_proto_enumTypes[2].Descriptor()
+}
+
+func (Resolution) Type() protoreflect.EnumType {
+	return &file_routing_v1_anomaly_proto_enumTypes[2]
+}
+
+func (x Resolution) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Resolution.Descriptor instead.
+func (Resolution) EnumDescriptor() ([]byte, []int) {
+	return file_routing_v1_anomaly_proto_rawDescGZIP(), []int{2}
+}
+
 // AnomalyPhase says whether the anomaly began or ended.
 type AnomalyPhase int32
 
@@ -173,11 +227,11 @@ func (x AnomalyPhase) String() string {
 }
 
 func (AnomalyPhase) Descriptor() protoreflect.EnumDescriptor {
-	return file_routing_v1_anomaly_proto_enumTypes[2].Descriptor()
+	return file_routing_v1_anomaly_proto_enumTypes[3].Descriptor()
 }
 
 func (AnomalyPhase) Type() protoreflect.EnumType {
-	return &file_routing_v1_anomaly_proto_enumTypes[2]
+	return &file_routing_v1_anomaly_proto_enumTypes[3]
 }
 
 func (x AnomalyPhase) Number() protoreflect.EnumNumber {
@@ -186,7 +240,7 @@ func (x AnomalyPhase) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AnomalyPhase.Descriptor instead.
 func (AnomalyPhase) EnumDescriptor() ([]byte, []int) {
-	return file_routing_v1_anomaly_proto_rawDescGZIP(), []int{2}
+	return file_routing_v1_anomaly_proto_rawDescGZIP(), []int{3}
 }
 
 // Anomaly is one record on the routing.anomalies topic: the start or end of an
@@ -210,6 +264,8 @@ type Anomaly struct {
 	StartedAt *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
 	// When the change was confirmed (STARTED) or the prefix recovered (ENDED).
 	ObservedAt *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=observed_at,json=observedAt,proto3" json:"observed_at,omitempty"`
+	// For ENDED records: why the anomaly ended.
+	Resolution Resolution `protobuf:"varint,8,opt,name=resolution,proto3,enum=routing.v1.Resolution" json:"resolution,omitempty"`
 	// Types that are valid to be assigned to Evidence:
 	//
 	//	*Anomaly_Visibility
@@ -297,6 +353,13 @@ func (x *Anomaly) GetObservedAt() *timestamppb.Timestamp {
 		return x.ObservedAt
 	}
 	return nil
+}
+
+func (x *Anomaly) GetResolution() Resolution {
+	if x != nil {
+		return x.Resolution
+	}
+	return Resolution_RESOLUTION_UNSPECIFIED
 }
 
 func (x *Anomaly) GetEvidence() isAnomaly_Evidence {
@@ -652,7 +715,7 @@ var File_routing_v1_anomaly_proto protoreflect.FileDescriptor
 const file_routing_v1_anomaly_proto_rawDesc = "" +
 	"\n" +
 	"\x18routing/v1/anomaly.proto\x12\n" +
-	"routing.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xf0\x03\n" +
+	"routing.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa8\x04\n" +
 	"\aAnomaly\x12\x1d\n" +
 	"\n" +
 	"anomaly_id\x18\x01 \x01(\tR\tanomalyId\x12+\n" +
@@ -664,7 +727,10 @@ const file_routing_v1_anomaly_proto_rawDesc = "" +
 	"\n" +
 	"started_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\tstartedAt\x12;\n" +
 	"\vobserved_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"observedAt\x12@\n" +
+	"observedAt\x126\n" +
+	"\n" +
+	"resolution\x18\b \x01(\x0e2\x16.routing.v1.ResolutionR\n" +
+	"resolution\x12@\n" +
 	"\n" +
 	"visibility\x18\n" +
 	" \x01(\v2\x1e.routing.v1.VisibilityEvidenceH\x00R\n" +
@@ -714,7 +780,12 @@ const file_routing_v1_anomaly_proto_rawDesc = "" +
 	"\x12RPKI_STATE_UNKNOWN\x10\x01\x12\x14\n" +
 	"\x10RPKI_STATE_VALID\x10\x02\x12\x16\n" +
 	"\x12RPKI_STATE_INVALID\x10\x03\x12\x18\n" +
-	"\x14RPKI_STATE_NOT_FOUND\x10\x04*a\n" +
+	"\x14RPKI_STATE_NOT_FOUND\x10\x04*]\n" +
+	"\n" +
+	"Resolution\x12\x1a\n" +
+	"\x16RESOLUTION_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14RESOLUTION_RECOVERED\x10\x01\x12\x19\n" +
+	"\x15RESOLUTION_NEW_NORMAL\x10\x02*a\n" +
 	"\fAnomalyPhase\x12\x1d\n" +
 	"\x19ANOMALY_PHASE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15ANOMALY_PHASE_STARTED\x10\x01\x12\x17\n" +
@@ -732,34 +803,36 @@ func file_routing_v1_anomaly_proto_rawDescGZIP() []byte {
 	return file_routing_v1_anomaly_proto_rawDescData
 }
 
-var file_routing_v1_anomaly_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_routing_v1_anomaly_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
 var file_routing_v1_anomaly_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_routing_v1_anomaly_proto_goTypes = []any{
 	(AnomalyKind)(0),              // 0: routing.v1.AnomalyKind
 	(RpkiState)(0),                // 1: routing.v1.RpkiState
-	(AnomalyPhase)(0),             // 2: routing.v1.AnomalyPhase
-	(*Anomaly)(nil),               // 3: routing.v1.Anomaly
-	(*OriginEvidence)(nil),        // 4: routing.v1.OriginEvidence
-	(*VisibilityEvidence)(nil),    // 5: routing.v1.VisibilityEvidence
-	(*Provenance)(nil),            // 6: routing.v1.Provenance
-	(*timestamppb.Timestamp)(nil), // 7: google.protobuf.Timestamp
+	(Resolution)(0),               // 2: routing.v1.Resolution
+	(AnomalyPhase)(0),             // 3: routing.v1.AnomalyPhase
+	(*Anomaly)(nil),               // 4: routing.v1.Anomaly
+	(*OriginEvidence)(nil),        // 5: routing.v1.OriginEvidence
+	(*VisibilityEvidence)(nil),    // 6: routing.v1.VisibilityEvidence
+	(*Provenance)(nil),            // 7: routing.v1.Provenance
+	(*timestamppb.Timestamp)(nil), // 8: google.protobuf.Timestamp
 }
 var file_routing_v1_anomaly_proto_depIdxs = []int32{
 	0,  // 0: routing.v1.Anomaly.kind:type_name -> routing.v1.AnomalyKind
-	2,  // 1: routing.v1.Anomaly.phase:type_name -> routing.v1.AnomalyPhase
-	7,  // 2: routing.v1.Anomaly.started_at:type_name -> google.protobuf.Timestamp
-	7,  // 3: routing.v1.Anomaly.observed_at:type_name -> google.protobuf.Timestamp
-	5,  // 4: routing.v1.Anomaly.visibility:type_name -> routing.v1.VisibilityEvidence
-	4,  // 5: routing.v1.Anomaly.origin:type_name -> routing.v1.OriginEvidence
-	6,  // 6: routing.v1.Anomaly.provenance:type_name -> routing.v1.Provenance
-	1,  // 7: routing.v1.OriginEvidence.rpki:type_name -> routing.v1.RpkiState
-	7,  // 8: routing.v1.Provenance.snapshot_time:type_name -> google.protobuf.Timestamp
-	7,  // 9: routing.v1.Provenance.rpki_data_time:type_name -> google.protobuf.Timestamp
-	10, // [10:10] is the sub-list for method output_type
-	10, // [10:10] is the sub-list for method input_type
-	10, // [10:10] is the sub-list for extension type_name
-	10, // [10:10] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	3,  // 1: routing.v1.Anomaly.phase:type_name -> routing.v1.AnomalyPhase
+	8,  // 2: routing.v1.Anomaly.started_at:type_name -> google.protobuf.Timestamp
+	8,  // 3: routing.v1.Anomaly.observed_at:type_name -> google.protobuf.Timestamp
+	2,  // 4: routing.v1.Anomaly.resolution:type_name -> routing.v1.Resolution
+	6,  // 5: routing.v1.Anomaly.visibility:type_name -> routing.v1.VisibilityEvidence
+	5,  // 6: routing.v1.Anomaly.origin:type_name -> routing.v1.OriginEvidence
+	7,  // 7: routing.v1.Anomaly.provenance:type_name -> routing.v1.Provenance
+	1,  // 8: routing.v1.OriginEvidence.rpki:type_name -> routing.v1.RpkiState
+	8,  // 9: routing.v1.Provenance.snapshot_time:type_name -> google.protobuf.Timestamp
+	8,  // 10: routing.v1.Provenance.rpki_data_time:type_name -> google.protobuf.Timestamp
+	11, // [11:11] is the sub-list for method output_type
+	11, // [11:11] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_routing_v1_anomaly_proto_init() }
@@ -776,7 +849,7 @@ func file_routing_v1_anomaly_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_routing_v1_anomaly_proto_rawDesc), len(file_routing_v1_anomaly_proto_rawDesc)),
-			NumEnums:      3,
+			NumEnums:      4,
 			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   0,

@@ -32,8 +32,11 @@ func summarise(inc *incident, l Lookups) string {
 		default:
 			fmt.Fprintf(&b, "%d prefixes at peak, %s.", inc.peak, period)
 		}
-		if inc.open {
-			fmt.Fprintf(&b, " %d prefixes are still affected.", inc.current)
+		switch {
+		case inc.open && inc.current > 0:
+			fmt.Fprintf(&b, " %d %s still affected.", inc.current, plural(inc.current, "prefix is", "prefixes are"))
+		case inc.open:
+			b.WriteString(" All its prefixes are visible again; the incident closes if they stay visible for the quiet period.")
 		}
 		b.WriteString(" Cause not established; BGP visibility alone does not prove that users lost connectivity.")
 	case kindHijack:
@@ -44,10 +47,29 @@ func summarise(inc *incident, l Lookups) string {
 		}
 		fmt.Fprintf(&b, " AS%d is not registered to the same organisation as AS%d. Cause not established.", inc.newOrigin, inc.asn)
 	}
+	if n := newNormal(inc); n > 0 {
+		if inc.kind == kindVisibility {
+			fmt.Fprintf(&b, " %d %s still not announced after 24 hours, as the newest RIS snapshot confirmed, and %s treated as withdrawn for good (the new normal) rather than as an outage.",
+				n, plural(n, "prefix was", "prefixes were"), plural(n, "is", "are"))
+		} else {
+			fmt.Fprintf(&b, " For %d %s, AS%d has since become the usual origin and is treated as the new normal.",
+				n, plural(n, "prefix", "prefixes"), inc.newOrigin)
+		}
+	}
 	if inc.warming {
 		b.WriteString(" The detector's state was still warming up, so treat this with lower confidence.")
 	}
 	return b.String()
+}
+
+func newNormal(inc *incident) int {
+	n := 0
+	for _, a := range inc.anomalies {
+		if a.resolution == "new_normal" {
+			n++
+		}
+	}
+	return n
 }
 
 // describe renders "AS9249 (EXAMPLE-NET, IN)".
