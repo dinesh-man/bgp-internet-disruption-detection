@@ -132,8 +132,8 @@ Third-party containers: Kafka (KRaft mode), PostgreSQL, MongoDB, Routinator.
 | Starting state | Restart from the latest checkpoint (≤10 min old) and replay Kafka from its position; first start from the latest RIS snapshot plus Kafka from the snapshot time | [detector](#the-detector) |
 | Memory footprint | Per-prefix peer bitsets counting only full-table peers, laid out as parallel arrays: ~1.56 M prefixes in a few hundred MB, split across pods | [detector](#the-detector) |
 | Peer session resets | Peer up/down events (RIS `STATE` messages) are written to every partition of `routing.normalized`, so each detector instance can tell one peer going down from real visibility loss | [kafka-topics.md](kafka-topics.md#why-these-keys) |
-| Duplicates and retries | At-least-once delivery, idempotent consumers, dead-letter topic | planned |
-| Reproducibility | Reports record source files/offsets, rule versions and a content hash; replay must reproduce the hash | planned |
+| Duplicates and retries | At-least-once delivery, idempotent consumers (deterministic event and anomaly IDs, upserts), dead-letter topic | [kafka-topics.md](kafka-topics.md#delivery-semantics) |
+| Reproducibility | Reports record source offsets, rule versions and a content hash; rules apply at exact event times; replaying the same history reproduces every incident's hash — verified on Egypt 2011, YouTube 2008 and Facebook 2021 | [validation.md](validation.md) |
 
 ## 5. Data ownership
 

@@ -1,6 +1,6 @@
 {
   "event": "facebook-2021",
-  "checked_at": "2026-12-25T17:44:26.773978717Z",
+  "checked_at": "2026-12-26T11:10:35.043457709Z",
   "results": [
     {
       "title": "Facebook (AS32934) loses visibility",
@@ -19,6 +19,7 @@
       "delay_seconds": 779
     }
   ],
+  "reproducible": "all 394 incidents have identical evidence hashes",
   "incidents": [
     {
       "id": "d9360ec1d662dae912891e8cdc15cc71",
