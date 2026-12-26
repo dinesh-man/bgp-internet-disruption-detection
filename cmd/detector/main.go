@@ -13,6 +13,7 @@ import (
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform"
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/kafka"
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/postgres"
+	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/ris"
 )
 
 // version is set at build time with -ldflags "-X main.version=<git sha>".
@@ -76,6 +77,15 @@ func run() error {
 		Log: log,
 	}
 	svc := detector.NewService(cfg, partitions, producer, detector.NewCheckpointStore(pool, cfg.InputTopic), snapshots, metrics, log)
+	if cfg.GapFill {
+		if err := os.MkdirAll(cfg.GapFillDir, 0o750); err != nil {
+			return fmt.Errorf("gap fill directory: %w", err)
+		}
+		svc.SetArchive(&ris.UpdateFiles{
+			BaseURL: cfg.SnapshotBaseURL, Collectors: cfg.Collectors, Dir: cfg.GapFillDir, Workers: 8,
+			DL: &ris.Downloader{HTTP: snapshots.HTTP, Log: log}, Log: log,
+		})
+	}
 	consumer, err := kafka.NewConsumer(kafka.ConsumerConfig{
 		Brokers:    cfg.KafkaBrokers,
 		Group:      cfg.ConsumerGroup,

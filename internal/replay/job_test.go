@@ -61,7 +61,7 @@ func TestJobMergesCollectorsInTimeOrderWithinWindow(t *testing.T) {
 			{Time: t0.Add(30 * time.Second), Peer: p("2001:db8::1"), PeerASN: 64501, State: [2]uint16{6, 1}}, // session down
 			{Time: t0.Add(31 * time.Second), Peer: p("2001:db8::1"), PeerASN: 64501, State: [2]uint16{1, 2}}, // no RIS Live equivalent
 		}),
-		ris.UpdatesURL("https://archive", "rrc00", t0.Add(slot)): mrttest.Updates([]mrttest.Update{
+		ris.UpdatesURL("https://archive", "rrc00", t0.Add(ris.Slot)): mrttest.Updates([]mrttest.Update{
 			ann(t0.Add(6*time.Minute), "192.0.2.1", "41.34.0.0/16"), // after UNTIL: skipped
 		}),
 	}

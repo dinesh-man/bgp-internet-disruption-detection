@@ -12,7 +12,7 @@ func TestCheck(t *testing.T) {
 	incidents := []Incident{
 		{ID: "a", Kind: "visibility_loss", ASN: 8452, StartedAt: ref.Add(3 * time.Minute), Peak: 80, EvidenceHash: "h1"},
 		{ID: "b", Kind: "country_visibility_loss", Country: "EG", StartedAt: ref.Add(2 * time.Hour), Peak: 900, Networks: 5},
-		{ID: "c", Kind: "possible_hijack", ASN: 36561, NewOrigin: 17557, StartedAt: ref, Peak: 1, prefixes: []string{"208.65.153.0/24"}},
+		{ID: "c", Kind: "possible_hijack", ASN: 36561, NewOrigin: 17557, StartedAt: ref, Peak: 1, Prefixes: []string{"208.65.153.0/24"}},
 	}
 	e := Event{Expect: []Expectation{
 		{Title: "Telecom Egypt", Kind: "visibility_loss", ASN: 8452, Reference: ref, MaxDelay: Duration(30 * time.Minute), MinPrefixes: 50},

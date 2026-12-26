@@ -49,6 +49,10 @@ The first runs failed — which is what validation is for. Each failure was a re
 | *(found while preparing replays)* A partition racing ahead could close another partition's incidents early | One watermark across all partitions | A watermark **per partition** |
 | *(found while preparing replays)* Country incidents depended on when the once-a-minute rollup ran | Only open network incidents were considered | The rule uses the incidents' own times, open or closed |
 
+## Regression tests in CI
+
+The replays take minutes to an hour and need the whole stack, so CI also checks detection on every commit with small excerpts of two of the events ([`validation/fixtures/`](../validation/fixtures/), 2.7 MB, cut from the archive with `cmd/excerpt`): the YouTube block with every more specific announced inside it, and 60 prefixes of each of four Egyptian networks, each plus the 200 most widely seen prefixes. Golden-file tests run them through the detector and the correlator with the default rules in well under a second; besides matching the reviewed golden files, they check the documented expectations — the YouTube hijack (*"1 prefix of AS36561 (YOUTUBE, US) announced by AS17557 (PKTELECOM-AS-PK, PK), from 2008-02-24 18:48 UTC"*) and Egypt's country incident (*"4 networks registered in EG … 97% of the 238"* prefixes in the excerpt) with Telecom Egypt, Link Egypt and Etisalat Misr. How the tests work: [architecture](architecture.md#8-testing).
+
 ## Limitations
 
 - **Reference data is today's:** network names, organisations and countries come from the current registry; for old events a network may have been named differently or registered elsewhere.

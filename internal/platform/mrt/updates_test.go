@@ -85,11 +85,6 @@ func TestUpdateReaderRejectsCorruptData(t *testing.T) {
 	for name, b := range map[string][]byte{
 		"truncated record": good[:len(good)-3],
 		"truncated header": good[:7],
-		"bad prefix length": func() []byte {
-			c := slices.Clone(good)
-			c[len(c)-4] = 40 // the NLRI length byte of the /24
-			return c
-		}(),
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := mrt.NewUpdateReader(bytes.NewReader(b)).Next()
@@ -97,6 +92,24 @@ func TestUpdateReaderRejectsCorruptData(t *testing.T) {
 				t.Fatalf("got %v, want ErrFormat", err)
 			}
 		})
+	}
+}
+
+func TestUpdateReaderSkipsMalformedMessages(t *testing.T) {
+	ups := []mrttest.Update{
+		{Time: t0, Peer: peer4, PeerASN: 1, Path: []uint32{1}, NextHop: peer4, Announce: []netip.Prefix{pfx("192.0.2.0/24")}},
+		{Time: t0.Add(time.Second), Peer: peer4, PeerASN: 1, Path: []uint32{1}, NextHop: peer4, Announce: []netip.Prefix{pfx("198.51.100.0/24")}},
+	}
+	bad := mrttest.Updates(ups[:1])
+	bad[len(bad)-4] = 40 // the NLRI length byte: a /40 IPv4 prefix
+	file := slices.Concat(bad, mrttest.Updates(ups[1:]))
+	r := mrt.NewUpdateReader(bytes.NewReader(file))
+	u, err := r.Next()
+	if err != nil || u.Announced[0].Prefixes[0] != pfx("198.51.100.0/24") || r.Skipped() != 1 {
+		t.Fatalf("Next() = %+v, %v, skipped %d; want the valid message after skipping the malformed one", u, err, r.Skipped())
+	}
+	if _, err := r.Next(); !errors.Is(err, io.EOF) {
+		t.Fatalf("want EOF, got %v", err)
 	}
 }
 

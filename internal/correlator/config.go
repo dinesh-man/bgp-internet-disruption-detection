@@ -44,6 +44,13 @@ type Config struct {
 	Replay          bool          // REPLAY: replay mode; every topic, group and database must be a replay one
 }
 
+// DefaultRules are the incident rules' defaults; the validation tests run against
+// these values.
+var DefaultRules = Rules{
+	Share: 0.5, MinPrefixes: 3, LargePrefixes: 30, LargeShare: 0.1, QuietPeriod: 15 * time.Minute, SizeMaxAge: 24 * time.Hour,
+	CountryMinNetworks: 3, CountryWindow: 30 * time.Minute, CountryShare: 0.1,
+}
+
 // LoadConfig reads the configuration from the environment and validates it.
 func LoadConfig() (Config, error) {
 	l := platform.NewEnvLoader()
@@ -57,16 +64,16 @@ func LoadConfig() (Config, error) {
 		MongoURL:       platform.Lookup(l, "MONGO_URL", "", platform.String),
 		Retention:      platform.Lookup(l, "EVIDENCE_RETENTION", 365*24*time.Hour, platform.Duration),
 		Rules: Rules{
-			Share:         platform.Lookup(l, "INCIDENT_SHARE", 0.5, platform.Float),
-			MinPrefixes:   platform.Lookup(l, "INCIDENT_MIN_PREFIXES", 3, platform.Int),
-			LargePrefixes: platform.Lookup(l, "LARGE_MIN_PREFIXES", 30, platform.Int),
-			LargeShare:    platform.Lookup(l, "LARGE_SHARE", 0.1, platform.Float),
-			QuietPeriod:   platform.Lookup(l, "QUIET_PERIOD", 15*time.Minute, platform.Duration),
-			SizeMaxAge:    platform.Lookup(l, "SIZE_MAX_AGE", 24*time.Hour, platform.Duration),
+			Share:         platform.Lookup(l, "INCIDENT_SHARE", DefaultRules.Share, platform.Float),
+			MinPrefixes:   platform.Lookup(l, "INCIDENT_MIN_PREFIXES", DefaultRules.MinPrefixes, platform.Int),
+			LargePrefixes: platform.Lookup(l, "LARGE_MIN_PREFIXES", DefaultRules.LargePrefixes, platform.Int),
+			LargeShare:    platform.Lookup(l, "LARGE_SHARE", DefaultRules.LargeShare, platform.Float),
+			QuietPeriod:   platform.Lookup(l, "QUIET_PERIOD", DefaultRules.QuietPeriod, platform.Duration),
+			SizeMaxAge:    platform.Lookup(l, "SIZE_MAX_AGE", DefaultRules.SizeMaxAge, platform.Duration),
 
-			CountryMinNetworks: platform.Lookup(l, "COUNTRY_MIN_NETWORKS", 3, platform.Int),
-			CountryWindow:      platform.Lookup(l, "COUNTRY_WINDOW", 30*time.Minute, platform.Duration),
-			CountryShare:       platform.Lookup(l, "COUNTRY_SHARE", 0.1, platform.Float),
+			CountryMinNetworks: platform.Lookup(l, "COUNTRY_MIN_NETWORKS", DefaultRules.CountryMinNetworks, platform.Int),
+			CountryWindow:      platform.Lookup(l, "COUNTRY_WINDOW", DefaultRules.CountryWindow, platform.Duration),
+			CountryShare:       platform.Lookup(l, "COUNTRY_SHARE", DefaultRules.CountryShare, platform.Float),
 		},
 		HTTPAddr:        platform.Lookup(l, "HTTP_ADDR", ":8080", platform.String),
 		LogLevel:        platform.Lookup(l, "LOG_LEVEL", slog.LevelInfo, platform.LogLevel),

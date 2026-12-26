@@ -1,0 +1,7 @@
+{
+  "description": "60 prefixes of each of four Egyptian networks (Telecom Egypt, Link Egypt, Etisalat Misr, Raya), plus the 200 most widely seen prefixes so full-table peers can still be recognised. The rules use shares of a network, so a sample behaves like the whole network.",
+  "blocks": [],
+  "networks": [8452, 24863, 36992, 24835],
+  "sample": 60,
+  "background": 200
+}

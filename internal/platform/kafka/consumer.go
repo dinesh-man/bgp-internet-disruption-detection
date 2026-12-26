@@ -81,6 +81,7 @@ type ConsumerConfig struct {
 // crash leads to re-processing, never to loss.
 type Consumer struct {
 	client   *kgo.Client
+	brokers  []string
 	maxPoll  int
 	commitTO time.Duration
 	commit   bool
@@ -151,7 +152,7 @@ func NewConsumer(cfg ConsumerConfig) (*Consumer, error) {
 	if maxPoll <= 0 {
 		maxPoll = 5_000
 	}
-	return &Consumer{client: client, maxPoll: maxPoll, commitTO: 10 * time.Second, commit: cfg.Assignment == nil}, nil
+	return &Consumer{client: client, brokers: cfg.Brokers, maxPoll: maxPoll, commitTO: 10 * time.Second, commit: cfg.Assignment == nil}, nil
 }
 
 // ResumeAt starts consuming the given partitions of topic at the given offsets.
@@ -303,4 +304,37 @@ func message(r *kgo.Record) Message {
 		}
 	}
 	return m
+}
+
+// RecordTimes returns the timestamp of the record at each given offset, using a
+// short-lived client so the group's own positions are untouched.
+func (c *Consumer) RecordTimes(ctx context.Context, topic string, offsets map[int32]int64) (map[int32]time.Time, error) {
+	out := make(map[int32]time.Time, len(offsets))
+	if len(offsets) == 0 {
+		return out, nil
+	}
+	at := make(map[int32]kgo.Offset, len(offsets))
+	for p, o := range offsets {
+		at[p] = kgo.NewOffset().At(o)
+	}
+	client, err := kgo.NewClient(kgo.SeedBrokers(c.brokers...),
+		kgo.ConsumePartitions(map[string]map[int32]kgo.Offset{topic: at}), kgo.FetchMaxBytes(1<<20))
+	if err != nil {
+		return nil, fmt.Errorf("kafka record times: %w", err)
+	}
+	defer client.Close()
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	for len(out) < len(offsets) {
+		fetches := client.PollFetches(ctx)
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("kafka record times: %w", err)
+		}
+		fetches.EachRecord(func(r *kgo.Record) {
+			if _, ok := out[r.Partition]; !ok && r.Offset >= offsets[r.Partition] {
+				out[r.Partition] = r.Timestamp.UTC()
+			}
+		})
+	}
+	return out, nil
 }

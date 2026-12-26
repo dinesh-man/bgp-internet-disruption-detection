@@ -1,0 +1,7 @@
+{
+  "description": "YouTube's 208.65.152.0/22 and every more specific announced within it, plus the 200 most widely seen prefixes so full-table peers can still be recognised.",
+  "blocks": ["208.65.152.0/22"],
+  "networks": [],
+  "sample": 0,
+  "background": 200
+}

@@ -1,0 +1,10 @@
+2011-01-27 22:19:14 country_visibility_loss EG peak=232 networks=4 hash=17868119e2359f60
+  4 networks registered in EG lost visibility at about the same time — their incidents began within 12m21s of each other, from 2011-01-27 22:19 UTC. Together they lost visibility of 232 prefixes, 97% of the 238 the country's networks normally announce. Networks: AS24835 (Vodafone Data, EG); AS24863 (Link Egypt (Link.NET), EG); AS36992 (ETISALAT MISR, EG); AS8452 (TE-AS, EG). Cause not established; BGP visibility alone does not prove that users lost connectivity.
+2011-01-27 22:19:14 visibility_loss AS8452 peak=58 networks=0 hash=8841e8e8b2c486c0
+  AS8452 (TE-AS, EG) lost visibility of 58 prefixes at peak, at least all 58 it normally announces, from 2011-01-27 22:19 UTC. 58 prefixes are still affected. Cause not established; BGP visibility alone does not prove that users lost connectivity.
+2011-01-27 22:19:55 visibility_loss AS24835 peak=60 networks=0 hash=53a3039921eaeb3d
+  AS24835 (Vodafone Data, EG) lost visibility of 60 prefixes at peak, at least all 60 it normally announces, from 2011-01-27 22:19 UTC. 60 prefixes are still affected. Cause not established; BGP visibility alone does not prove that users lost connectivity.
+2011-01-27 22:27:10 visibility_loss AS36992 peak=54 networks=0 hash=661393c7a41a65c6
+  AS36992 (ETISALAT MISR, EG) lost visibility of 54 of its 60 prefixes (90%) at peak, from 2011-01-27 22:27 UTC. 23 prefixes are still affected. Cause not established; BGP visibility alone does not prove that users lost connectivity.
+2011-01-27 22:31:35 visibility_loss AS24863 peak=60 networks=0 hash=29b40e52fddcd24b
+  AS24863 (Link Egypt (Link.NET), EG) lost visibility of 60 prefixes at peak, at least all 60 it normally announces, from 2011-01-27 22:31 UTC. 60 prefixes are still affected. Cause not established; BGP visibility alone does not prove that users lost connectivity.

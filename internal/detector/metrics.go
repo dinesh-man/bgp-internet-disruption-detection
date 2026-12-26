@@ -18,6 +18,7 @@ type Metrics struct {
 	RPKIRecords     prometheus.Gauge
 	RPKIDataTime    prometheus.Gauge
 	Suppressed      *prometheus.CounterVec
+	GapFillRecords  prometheus.Counter
 }
 
 // NewMetrics creates the collectors and registers them with reg.
@@ -80,9 +81,13 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "detector_origin_suppressed_total",
 			Help: "Unexpected origins not reported, by reason: rpki_valid or expected_origin_in_path.",
 		}, []string{"reason"}),
+		GapFillRecords: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "detector_gap_fill_events_total",
+			Help: "Routing events applied from RIS archive update files to fill the gap between a snapshot and Kafka's oldest record.",
+		}),
 	}
 	reg.MustRegister(m.Events, m.Anomalies, m.OpenAnomalies, m.Prefixes, m.Peers, m.Partitions,
 		m.SnapshotTime, m.EventLag, m.BuildSeconds, m.CheckpointBytes, m.Checkpoints,
-		m.RPKIRecords, m.RPKIDataTime, m.Suppressed)
+		m.RPKIRecords, m.RPKIDataTime, m.Suppressed, m.GapFillRecords)
 	return m
 }

@@ -78,7 +78,7 @@ type Incident struct {
 	Networks     int       `json:"networks,omitempty"`
 	EvidenceHash string    `json:"evidence_hash"`
 	Summary      string    `json:"summary"`
-	prefixes     []string
+	Prefixes     []string  `json:"-"` // the incident's prefixes, for must_include_prefix
 }
 
 // LoadIncidents reads every incident of the replay database.
@@ -97,7 +97,7 @@ func LoadIncidents(ctx context.Context, pool *pgxpool.Pool) ([]Incident, error) 
 		asn, newOrigin int64
 	)
 	_, err = pgx.ForEachRow(rows, []any{&inc.ID, &inc.Kind, &asn, &newOrigin, &inc.Country, &inc.StartedAt, &inc.Peak,
-		&inc.Networks, &inc.EvidenceHash, &inc.Summary, &inc.prefixes}, func() error {
+		&inc.Networks, &inc.EvidenceHash, &inc.Summary, &inc.Prefixes}, func() error {
 		c := inc
 		c.ASN, c.NewOrigin = uint32(asn), uint32(newOrigin) //nolint:gosec // stored from uint32s
 		c.StartedAt = c.StartedAt.UTC()
@@ -142,7 +142,7 @@ func check(x Expectation, incidents []Incident) Result {
 			near = append(near, fmt.Sprintf("only %d prefixes (need %d)", inc.Peak, x.MinPrefixes))
 		case inc.Networks < x.MinNetworks:
 			near = append(near, fmt.Sprintf("only %d networks (need %d)", inc.Networks, x.MinNetworks))
-		case x.MustIncludePfx != "" && !slices.Contains(inc.prefixes, x.MustIncludePfx):
+		case x.MustIncludePfx != "" && !slices.Contains(inc.Prefixes, x.MustIncludePfx):
 			near = append(near, "does not include "+x.MustIncludePfx)
 		default:
 			r.Passed, r.Incident, r.DelaySec = true, inc, delay.Seconds()

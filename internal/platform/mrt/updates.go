@@ -69,9 +69,16 @@ func (u Update) Established() bool { return u.NewState == stateEstabl }
 
 // UpdateReader reads update files ("updates.YYYYMMDD.HHMM.gz", decompressed).
 type UpdateReader struct {
-	r   *bufio.Reader
-	buf []byte
+	r       *bufio.Reader
+	buf     []byte
+	skipped int
 }
+
+// Skipped returns how many malformed BGP messages were skipped. The archive
+// records what peers sent, including invalid messages that routers discard or
+// treat as withdrawals (RFC 7606) — for example an attribute whose length runs
+// past the end of the message — so one of them must not stop reading a file.
+func (u *UpdateReader) Skipped() int { return u.skipped }
 
 // NewUpdateReader returns a reader over an uncompressed update file.
 func NewUpdateReader(r io.Reader) *UpdateReader {
@@ -79,8 +86,9 @@ func NewUpdateReader(r io.Reader) *UpdateReader {
 }
 
 // Next returns the next UPDATE or state change, skipping other records (OPEN,
-// KEEPALIVE, NOTIFICATION, locally generated messages, other MRT types). It
-// returns io.EOF at the end. The returned Update owns its slices.
+// KEEPALIVE, NOTIFICATION, locally generated messages, other MRT types) and
+// malformed BGP messages (see Skipped). It returns io.EOF at the end, and
+// ErrFormat if the file itself is damaged. The returned Update owns its slices.
 func (u *UpdateReader) Next() (Update, error) {
 	var hdr [12]byte
 	for {
@@ -117,7 +125,8 @@ func (u *UpdateReader) Next() (Update, error) {
 		}
 		up, ok, err := parseBGP4MP(sub, body)
 		if err != nil {
-			return Update{}, err
+			u.skipped++ // the record's framing is intact, so the next record can be read
+			continue
 		}
 		if ok {
 			up.Time = t

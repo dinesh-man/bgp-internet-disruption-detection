@@ -59,7 +59,7 @@ In Kubernetes the same rules apply through the pod security context: `runAsNonRo
 | Control | Implementation |
 |---|---|
 | Live data isolation | Replays use their own topics (`replay.*`), consumer groups, PostgreSQL database (`bgp_replay`) and MongoDB database (`evidence_replay`). With `REPLAY=true` every service refuses to start unless each of those names is a replay one; for connection URLs only the database name counts, and the error never echoes the URL (it may hold a password) |
-| Archive downloads | Only from the RIPE RIS archive over HTTPS; files are downloaded completely (resumable, stall timeout) before parsing; the MRT update parser is fuzz-tested |
+| Archive downloads | Only from the RIPE RIS archive over HTTPS; files are downloaded completely (resumable, stall timeout) before parsing; the MRT update parser is fuzz-tested, and malformed BGP messages inside a well-formed file (seen in live data) are skipped and counted instead of stopping the file |
 | Resource limits | The replay job pauses while the replay normalizer is behind, and replay topics have size caps, so a replay cannot fill the broker's disk |
 
 ### Supply chain

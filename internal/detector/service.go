@@ -14,6 +14,7 @@ import (
 
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/kafka"
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/prefixtable"
+	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/ris"
 	routingv1 "github.com/dinesh-man/bgp-internet-disruption-detection/proto/routing/v1"
 )
 
@@ -66,6 +67,7 @@ type Service struct {
 	store      Checkpointer
 	snapshots  SnapshotSource
 	rpki       *RPKI
+	archive    *ris.UpdateFiles // fills the gap before Kafka's oldest record; nil: disabled
 
 	sizesTopic      string
 	sizesPartitions int
@@ -302,8 +304,30 @@ func (s *Service) build(ctx context.Context, parts []int32) (map[int32]*partitio
 	for p, st := range b.states {
 		st.offset = at[p]
 		// Kafka no longer holds everything since the snapshot: the state misses
-		// the changes in between until the next snapshot.
+		// the changes in between until the next snapshot — unless the gap is
+		// filled from the RIS archive below.
 		st.warming = at[p] == starts[p] && starts[p] > 0
+	}
+	if s.archive != nil {
+		// Filled from the archive, the state is exact: anomalies found while
+		// filling are not flagged as warming up.
+		gap := map[int32]bool{}
+		for p, st := range b.states {
+			gap[p], st.warming = st.warming, false
+		}
+		resume, err := s.fillGap(ctx, b.states, b.snapshotTime)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			s.log.Warn("filling the gap from the RIS archive failed; partitions warm up until the next snapshot", "error", err)
+			for p, st := range b.states {
+				st.warming = gap[p]
+			}
+		}
+		for p, off := range resume {
+			b.states[p].offset = off
+		}
 	}
 	s.publishNetworkSizes(ctx, b.states)
 	if data, err := encodeCovering(b.covering, b.snapshotTime); err != nil {
@@ -603,6 +627,12 @@ func (s *Service) apply(ctx context.Context, st *partitionState, m kafka.Message
 		s.metrics.Events.WithLabelValues("invalid").Inc()
 		return
 	}
+	s.applyEvent(ctx, st, &ev, m, r)
+}
+
+// applyEvent applies one routing event, from Kafka or the RIS archive; src is
+// recorded as the anomalies' provenance.
+func (s *Service) applyEvent(ctx context.Context, st *partitionState, ev *routingv1.RoutingEvent, m kafka.Message, r rules) {
 	addr, err := netip.ParseAddr(ev.GetPeer())
 	if err != nil {
 		s.metrics.Events.WithLabelValues("invalid").Inc()

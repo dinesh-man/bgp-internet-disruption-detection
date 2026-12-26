@@ -42,7 +42,19 @@ type Config struct {
 	ShutdownTimeout    time.Duration // SHUTDOWN_TIMEOUT
 	Replay             bool          // REPLAY: replay mode; every topic, group and database must be a replay one
 	SnapshotTime       time.Time     // SNAPSHOT_TIME: use the snapshot taken at this time (replays), RFC 3339; empty: the latest
+	GapFill            bool          // GAP_FILL: fill the gap between a snapshot and Kafka's oldest record from RIS update files
+	GapFillDir         string        // GAP_FILL_DIR: temporary download directory for those files
 }
+
+// DefaultThresholds are the detection rules' defaults; the validation tests run
+// against these values.
+var DefaultThresholds = Thresholds{
+	MinBaselinePeers: 50, LossRatio: 0.5, RecoveryRatio: 0.8, Hold: 60 * time.Second,
+	OriginMinPeers: 10, OriginShare: 0.2, NewNormalAfter: 24 * time.Hour,
+}
+
+// DefaultFullTableRatio is the share of the reference table a full-table peer sees.
+const DefaultFullTableRatio = 0.9
 
 // LoadConfig reads the configuration from the environment and validates it.
 func LoadConfig() (Config, error) {
@@ -60,15 +72,15 @@ func LoadConfig() (Config, error) {
 		SnapshotCheck:      platform.Lookup(l, "SNAPSHOT_CHECK_INTERVAL", 15*time.Minute, platform.Duration),
 		CheckpointInterval: platform.Lookup(l, "CHECKPOINT_INTERVAL", 10*time.Minute, platform.Duration),
 		BuildWorkers:       platform.Lookup(l, "BUILD_WORKERS", runtime.GOMAXPROCS(0), platform.Int),
-		FullTableRatio:     platform.Lookup(l, "FULL_TABLE_RATIO", 0.9, platform.Float),
+		FullTableRatio:     platform.Lookup(l, "FULL_TABLE_RATIO", DefaultFullTableRatio, platform.Float),
 		Thresholds: Thresholds{
-			MinBaselinePeers: platform.Lookup(l, "MIN_BASELINE_PEERS", 50, platform.Int),
-			LossRatio:        platform.Lookup(l, "LOSS_RATIO", 0.5, platform.Float),
-			RecoveryRatio:    platform.Lookup(l, "RECOVERY_RATIO", 0.8, platform.Float),
-			Hold:             platform.Lookup(l, "HOLD", 60*time.Second, platform.Duration),
-			OriginMinPeers:   platform.Lookup(l, "ORIGIN_MIN_PEERS", 10, platform.Int),
-			OriginShare:      platform.Lookup(l, "ORIGIN_SHARE", 0.2, platform.Float),
-			NewNormalAfter:   platform.Lookup(l, "NEW_NORMAL_AFTER", 24*time.Hour, platform.Duration),
+			MinBaselinePeers: platform.Lookup(l, "MIN_BASELINE_PEERS", DefaultThresholds.MinBaselinePeers, platform.Int),
+			LossRatio:        platform.Lookup(l, "LOSS_RATIO", DefaultThresholds.LossRatio, platform.Float),
+			RecoveryRatio:    platform.Lookup(l, "RECOVERY_RATIO", DefaultThresholds.RecoveryRatio, platform.Float),
+			Hold:             platform.Lookup(l, "HOLD", DefaultThresholds.Hold, platform.Duration),
+			OriginMinPeers:   platform.Lookup(l, "ORIGIN_MIN_PEERS", DefaultThresholds.OriginMinPeers, platform.Int),
+			OriginShare:      platform.Lookup(l, "ORIGIN_SHARE", DefaultThresholds.OriginShare, platform.Float),
+			NewNormalAfter:   platform.Lookup(l, "NEW_NORMAL_AFTER", DefaultThresholds.NewNormalAfter, platform.Duration),
 		},
 		RPKIURL:         platform.Lookup(l, "RPKI_URL", "http://routinator:8323/csv", platform.String),
 		RPKIRefresh:     platform.Lookup(l, "RPKI_REFRESH", 10*time.Minute, platform.Duration),
@@ -77,6 +89,8 @@ func LoadConfig() (Config, error) {
 		ShutdownTimeout: platform.Lookup(l, "SHUTDOWN_TIMEOUT", 30*time.Second, platform.Duration),
 		Replay:          platform.Lookup(l, "REPLAY", false, platform.Bool),
 		SnapshotTime:    platform.Lookup(l, "SNAPSHOT_TIME", time.Time{}, platform.Time),
+		GapFill:         platform.Lookup(l, "GAP_FILL", true, platform.Bool),
+		GapFillDir:      platform.Lookup(l, "GAP_FILL_DIR", "/var/cache/app/updates", platform.String),
 	}
 	if err := l.Err(); err != nil {
 		return Config{}, fmt.Errorf("config: %w", err)

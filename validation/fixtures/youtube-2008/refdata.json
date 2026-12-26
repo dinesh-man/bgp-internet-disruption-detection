@@ -1,0 +1,632 @@
+[
+ {
+  "asn": 112,
+  "name": "AS112-PROJECT",
+  "org": "DNS-OARC",
+  "country": "US"
+ },
+ {
+  "asn": 1921,
+  "name": "RCODEZERO-ANYCAST-SEC1-TLD ipcom GmbH",
+  "org": "",
+  "country": "AT"
+ },
+ {
+  "asn": 2121,
+  "name": "RIPE-MEETING-AS Reseaux IP Europeens Network Coordination Centre (RIPE NCC)",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 3333,
+  "name": "RIPE-NCC-AS Reseaux IP Europeens Network Coordination Centre (RIPE NCC)",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 5418,
+  "name": "NERDNET-AS nerdnet",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 5517,
+  "name": "CSL CSL Computer Service Langenbach GmbH",
+  "org": "",
+  "country": "DE"
+ },
+ {
+  "asn": 6695,
+  "name": "DECIX-AS DE-CIX Management GmbH",
+  "org": "",
+  "country": "DE"
+ },
+ {
+  "asn": 6724,
+  "name": "STRATO Strato GmbH",
+  "org": "",
+  "country": "DE"
+ },
+ {
+  "asn": 8283,
+  "name": "COLOCLUE-AS Netwerkvereniging Coloclue",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 8315,
+  "name": "WORLDSTREAM WorldStream B.V.",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 8356,
+  "name": "NEOTEL-UK PRT Systems Limited",
+  "org": "",
+  "country": "GB"
+ },
+ {
+  "asn": 8607,
+  "name": "TIMICO Digital Space Group Limited",
+  "org": "",
+  "country": "GB"
+ },
+ {
+  "asn": 8676,
+  "name": "PRTSYSTEMS PRT Systems Limited",
+  "org": "",
+  "country": "GB"
+ },
+ {
+  "asn": 8943,
+  "name": "JUMP Jump Networks Ltd",
+  "org": "",
+  "country": "GB"
+ },
+ {
+  "asn": 9000,
+  "name": "ESER-ASN Eser Telekom Sanayi ve Ticaret A.S.",
+  "org": "",
+  "country": "TR"
+ },
+ {
+  "asn": 9033,
+  "name": "MEGAPORT Megaport (Deutschland) GmbH",
+  "org": "",
+  "country": "DE"
+ },
+ {
+  "asn": 12762,
+  "name": "VTG-AT Vorarlberger Informatik- und Telekommunikationsdienstleistungsgesellschaft mbH",
+  "org": "",
+  "country": "AT"
+ },
+ {
+  "asn": 12946,
+  "name": "TeleCable R Cable y Telecable Telecomunicaciones, S.A.U.",
+  "org": "",
+  "country": "ES"
+ },
+ {
+  "asn": 15257,
+  "name": "NBT-LABS",
+  "org": "NBT Labs, LLC",
+  "country": "US"
+ },
+ {
+  "asn": 16034,
+  "name": "KEME Digital Space Group Limited",
+  "org": "",
+  "country": "GB"
+ },
+ {
+  "asn": 16131,
+  "name": "VW-MO-GRX Enreach Netherlands B.V.",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 17557,
+  "name": "PKTELECOM-AS-PK",
+  "org": "Pakistan Telecommunication Company Limited",
+  "country": "PK"
+ },
+ {
+  "asn": 20867,
+  "name": "ORDINA-AS Sopra Steria Nederland B.V.",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 20946,
+  "name": "CCE-AS \"OBIT\" Ltd.",
+  "org": "",
+  "country": "RU"
+ },
+ {
+  "asn": 21079,
+  "name": "OEKB-AS Oesterreichische Kontrollbank Aktiengesellschaft",
+  "org": "",
+  "country": "AT"
+ },
+ {
+  "asn": 21159,
+  "name": "IAF IAF B.V.",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 23600,
+  "name": "GDNSKR-KR-KR",
+  "org": "Korea Internet Security Agency",
+  "country": "KR"
+ },
+ {
+  "asn": 23924,
+  "name": "CLOUD-ARK-AS",
+  "org": "Beijing Cloud-Ark Technology Co.,Ltd.",
+  "country": "CN"
+ },
+ {
+  "asn": 24632,
+  "name": "ROSIGNOL-AS Markus Rosignol",
+  "org": "",
+  "country": "DE"
+ },
+ {
+  "asn": 24637,
+  "name": "WEBDISCOUNT WEBDISCOUNT GmbH \u0026 Co. KG",
+  "org": "",
+  "country": "DE"
+ },
+ {
+  "asn": 24753,
+  "name": "GCE-NET Globecomm Europe B.V.",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 24785,
+  "name": "JOINTTRANSIT-AS Broadband Hosting B.V.",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 24889,
+  "name": "MONZOON-AS Monzoon Networks AG",
+  "org": "",
+  "country": "CH"
+ },
+ {
+  "asn": 25069,
+  "name": "OMV-AS OMV Aktiengesellschaft",
+  "org": "",
+  "country": "AT"
+ },
+ {
+  "asn": 25151,
+  "name": "CYSO-AS Cyso Group B.V.",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 25152,
+  "name": "K-ROOT-SERVER Reseaux IP Europeens Network Coordination Centre (RIPE NCC)",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 25192,
+  "name": "CZNIC-AS CZ.NIC, z.s.p.o.",
+  "org": "",
+  "country": "CZ"
+ },
+ {
+  "asn": 25478,
+  "name": "IHOME-AS iHome LLC",
+  "org": "",
+  "country": "RU"
+ },
+ {
+  "asn": 25504,
+  "name": "CRONON-AS Vautron Rechenzentrum AG",
+  "org": "",
+  "country": "DE"
+ },
+ {
+  "asn": 26415,
+  "name": "VERISIGN-INC",
+  "org": "VeriSign Global Registry Services",
+  "country": "US"
+ },
+ {
+  "asn": 27319,
+  "name": "ISC-F-AS",
+  "org": "Internet Systems Consortium, Inc.",
+  "country": "US"
+ },
+ {
+  "asn": 28757,
+  "name": "ASN-SCOTNET Scotnet.co.uk Ltd",
+  "org": "",
+  "country": "GB"
+ },
+ {
+  "asn": 28998,
+  "name": "MONTEPIO-GERAL-PT-AS Caixa Economica Montepio Geral",
+  "org": "",
+  "country": "PT"
+ },
+ {
+  "asn": 29001,
+  "name": "DMA-AS Shaun O'Neil, trading as DMA Computer Services",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 29067,
+  "name": "UATLD-AS LLC \"Hostmaster\"",
+  "org": "",
+  "country": "UA"
+ },
+ {
+  "asn": 29117,
+  "name": "ChatHispano Asociacion IRC Hispano",
+  "org": "",
+  "country": "ES"
+ },
+ {
+  "asn": 29216,
+  "name": "I-ROOT Netnod AB",
+  "org": "",
+  "country": "SE"
+ },
+ {
+  "asn": 29290,
+  "name": "CLDIN-OOB-NL Your Hosting B.V.",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 29462,
+  "name": "DSTNY-NL Dstny BE N.V.",
+  "org": "",
+  "country": "BE"
+ },
+ {
+  "asn": 29471,
+  "name": "WebJanssen-DE WebJanssen ISP ltd \u0026 Co KG",
+  "org": "",
+  "country": "DE"
+ },
+ {
+  "asn": 29590,
+  "name": "AS-not-external-usage Signet B.V.",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 29599,
+  "name": "ZPNU-AS \"Zaporizhzhia Polytechnic\" National university",
+  "org": "",
+  "country": "UA"
+ },
+ {
+  "asn": 29626,
+  "name": "STAFFSCC Staffordshire County Council",
+  "org": "",
+  "country": "GB"
+ },
+ {
+  "asn": 30058,
+  "name": "FDCSERVERS",
+  "org": "FDCservers.net",
+  "country": "US"
+ },
+ {
+  "asn": 30132,
+  "name": "ISC-F-AS",
+  "org": "Internet Systems Consortium, Inc.",
+  "country": "US"
+ },
+ {
+  "asn": 30784,
+  "name": "ISKRATELECOM-AS Iskratelecom JSC",
+  "org": "",
+  "country": "RU"
+ },
+ {
+  "asn": 30971,
+  "name": "NICAT-CORE-AS nic.at GmbH",
+  "org": "",
+  "country": "AT"
+ },
+ {
+  "asn": 31383,
+  "name": "NEDERLANDNET-AS Computel Standby BV",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 31394,
+  "name": "NEMOX-NET-AS nemox.net Informationstechnologie OG",
+  "org": "",
+  "country": "AT"
+ },
+ {
+  "asn": 31529,
+  "name": "DENIC-ANYCAST-AS DENIC eG",
+  "org": "",
+  "country": "DE"
+ },
+ {
+  "asn": 31689,
+  "name": "EMU-AS Eastern Mediterranean University",
+  "org": "",
+  "country": "TR"
+ },
+ {
+  "asn": 34119,
+  "name": "WILDCARD-AS Wildcard UK Limited",
+  "org": "",
+  "country": "GB"
+ },
+ {
+  "asn": 34271,
+  "name": "CDROM Centre de donnees romand SA",
+  "org": "",
+  "country": "CH"
+ },
+ {
+  "asn": 34318,
+  "name": "MINNIBERGER-AS ASAK Glasfaser GmbH",
+  "org": "",
+  "country": "AT"
+ },
+ {
+  "asn": 34427,
+  "name": "RelianceIT Reliance B.V.",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 34646,
+  "name": "STEINKAMM Arne Steinkamm",
+  "org": "",
+  "country": "DE"
+ },
+ {
+  "asn": 34798,
+  "name": "willhaben willhaben internet service GmbH",
+  "org": "",
+  "country": "AT"
+ },
+ {
+  "asn": 34942,
+  "name": "VIVOR-AS Vivor B.V.",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 35292,
+  "name": "ELXSI-AS Martin Kluge",
+  "org": "",
+  "country": "DE"
+ },
+ {
+  "asn": 35316,
+  "name": "PRODACOM-AS Promo Internet B.V.",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 35425,
+  "name": "BYTEMARK-AS Iomart Managed Services Limited",
+  "org": "",
+  "country": "GB"
+ },
+ {
+  "asn": 35467,
+  "name": "DDF-AS DDFR IT Infra \u0026 Security B.V.",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 35470,
+  "name": "XL-AS Signet B.V.",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 35591,
+  "name": "YUGINTERSETI-AS Yuginterseti LLC",
+  "org": "",
+  "country": "RU"
+ },
+ {
+  "asn": 35607,
+  "name": "TFMT-AS TFMT GmbH",
+  "org": "",
+  "country": "DE"
+ },
+ {
+  "asn": 35782,
+  "name": "DECCO-AS Jan Paul Dekker",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 35829,
+  "name": "AUTHS auth-servers, LLC",
+  "org": "",
+  "country": "US"
+ },
+ {
+  "asn": 36561,
+  "name": "YOUTUBE",
+  "org": "Google LLC",
+  "country": "US"
+ },
+ {
+  "asn": 38915,
+  "name": "Solido-AS Solido Gemeenschappelijk Regeling",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 38978,
+  "name": "INETCOMM-AS Intertelecom Ltd.",
+  "org": "",
+  "country": "RU"
+ },
+ {
+  "asn": 39221,
+  "name": "ITOOLABS Kanal LLC",
+  "org": "",
+  "country": "RU"
+ },
+ {
+  "asn": 39244,
+  "name": "Teqnobase-AS Sanoma Schoologica B.V.",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 39451,
+  "name": "IOMART-AS Iomart Managed Services Limited",
+  "org": "",
+  "country": "GB"
+ },
+ {
+  "asn": 39485,
+  "name": "NORTHWEST-AS Northwest Broadband Connect Ltd.",
+  "org": "",
+  "country": "IE"
+ },
+ {
+  "asn": 39637,
+  "name": "NETLOGICS-AS ADES BV",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 39704,
+  "name": "CJ2-AS CJ2 Hosting B.V.",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 40971,
+  "name": "NVIDIA-ARC NVIDIA ARC GmbH",
+  "org": "",
+  "country": "DE"
+ },
+ {
+  "asn": 40982,
+  "name": "ZEITUNGSPROJEKT-AT-AS Mediengruppe \"Oesterreich\" GmbH",
+  "org": "",
+  "country": "AT"
+ },
+ {
+  "asn": 41037,
+  "name": "Metamicro-AS Meta Micro Automatisering B.V.",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 41038,
+  "name": "mediacaster-AS Mediacaster B.V.",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 41078,
+  "name": "ANTAGUS-AS Vautron Rechenzentrum AG",
+  "org": "",
+  "country": "DE"
+ },
+ {
+  "asn": 41159,
+  "name": "DIRECCAO-GERAL INSTITUTO DA MOBILIDADE E DOS TRANSPORTES TERRESTRES I.P",
+  "org": "",
+  "country": "PT"
+ },
+ {
+  "asn": 41241,
+  "name": "DUSTIN-MS-DNS Dustin NL B.V.",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 41677,
+  "name": "LANServices-AS Uno Automatiseringdiensten B.V.",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 41693,
+  "name": "asteroid-rs Asteroid International B.V.",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 41696,
+  "name": "RAM-NL Ram Mobile Data (Netherlands) B.V.",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 42161,
+  "name": "TEPUCOM-AS Legaco Networks B.V.",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 42491,
+  "name": "ARPAGE Arpage AG",
+  "org": "",
+  "country": "CH"
+ },
+ {
+  "asn": 42492,
+  "name": "USI-AS Unica ICT Solutions B.V.",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 42585,
+  "name": "METAREGISTRAR Metaregistrar B.V.",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 42755,
+  "name": "DATAFIBER DataFiber Group B.V.",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 43016,
+  "name": "ksvvnet Keski-Suomen Valokuituverkot Oy",
+  "org": "",
+  "country": "FI"
+ },
+ {
+  "asn": 43190,
+  "name": "GL-IX-AS Totaalnet Internet Works B.V.",
+  "org": "",
+  "country": "NL"
+ },
+ {
+  "asn": 43602,
+  "name": "ESPRINET-AS Esprinet S.P.A.",
+  "org": "",
+  "country": "IT"
+ },
+ {
+  "asn": 44260,
+  "name": "JADROLINIJA Jadrolinija",
+  "org": "",
+  "country": "HR"
+ }
+]
