@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -403,4 +404,104 @@ func TestLongOpenAnomaliesEndAsNewNormal(t *testing.T) {
 	if len(young) != 0 {
 		t.Fatalf("anomalies younger than the limit ended: %+v", young)
 	}
+}
+
+func TestOneOversizedPeerDoesNotRedefineFullTable(t *testing.T) {
+	// As in February 2008: one peer exports twice as many prefixes as everyone else.
+	prefixes := testPrefixes(40)
+	extra := make([]netip.Prefix, 40)
+	for i := range extra {
+		extra[i] = netip.PrefixFrom(netip.AddrFrom4([4]byte{198, 18, byte(i), 0}), 24)
+	}
+	dir := t.TempDir()
+	var addrs []netip.Addr
+	var asns []uint32
+	for i := range 13 {
+		addrs = append(addrs, netip.AddrFrom4([4]byte{192, 0, 9, byte(i + 1)}))
+		asns = append(asns, uint32(64496+i)) //nolint:gosec // test data
+	}
+	var ribs []mrttest.RIB
+	for _, p := range prefixes {
+		rib := mrttest.RIB{Prefix: p}
+		for i := range 13 {
+			rib.Routes = append(rib.Routes, mrttest.Route{Peer: uint16(i), Path: []uint32{asns[i], 64500}}) //nolint:gosec // test data
+		}
+		ribs = append(ribs, rib)
+	}
+	for _, p := range extra { // only peer 0 has these
+		ribs = append(ribs, mrttest.RIB{Prefix: p, Routes: []mrttest.Route{{Peer: 0, Path: []uint32{asns[0], 64501}}}})
+	}
+	path := filepath.Join(dir, "rrc00-bview.gz")
+	if err := os.WriteFile(path, mrttest.Gzip(mrttest.Snapshot(snapTime, addrs, asns, ribs, mrttest.Options{})), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b, err := buildPartitions(context.Background(), []SnapshotFile{{collector: "rrc00", path: path}}, []int32{0}, 1, 0.9, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.peers != 13 {
+		t.Fatalf("got %d full-table peers; want all 13 (the oversized peer must not make the others partial)", b.peers)
+	}
+}
+
+// TestAnomaliesDoNotDependOnBatchBoundaries feeds the same events in batches of
+// different sizes: the anomalies — including their times — must be identical.
+func TestAnomaliesDoNotDependOnBatchBoundaries(t *testing.T) {
+	prefixes := testPrefixes(30)
+	files := writeSnapshots(t, prefixes)
+	start := snapTime.Add(time.Hour)
+	// Prefixes 0-9 lose and regain most peers at varied moments; some recover just
+	// before the 60-second hold ends, some just after.
+	var msgs []kafka.Message
+	add := func(action routingv1.Action, collector string, peer int, prefix netip.Prefix, at time.Time) {
+		msgs = append(msgs, kafka.Message{Partition: 0, Offset: int64(len(msgs)), Value: routeEvent(t, action, collector, peer, prefix, at)})
+	}
+	for n := range 10 {
+		down := start.Add(time.Duration(n*7) * time.Second)
+		for i := range 20 {
+			add(routingv1.Action_ACTION_WITHDRAW, []string{"rrc00", "rrc01"}[i%2], i/2, prefixes[n], down.Add(time.Duration(i)*time.Millisecond))
+		}
+		up := down.Add(time.Duration(55+n) * time.Second) // 55 s … 64 s later
+		for i := range 20 {
+			add(routingv1.Action_ACTION_ANNOUNCE, []string{"rrc00", "rrc01"}[i%2], i/2, prefixes[n], up.Add(time.Duration(i)*time.Millisecond))
+		}
+	}
+	add(routingv1.Action_ACTION_ANNOUNCE, "rrc00", 0, prefixes[29], start.Add(10*time.Minute)) // moves time on
+
+	run := func(batch int) []string {
+		cfg := Config{InputTopic: "routing.normalized", FullTableRatio: 0.9, BuildWorkers: 1, ShutdownTimeout: time.Second, Thresholds: testThresholds}
+		control := &fakeControl{resumed: map[int32]int64{}, offsets: map[int64]map[int32]int64{snapTime.UnixMilli(): {0: 0}}}
+		prod := &fakeProducer{}
+		svc := NewService(cfg, 1, prod, &memStore{data: map[int32][]byte{}}, staticSnapshots{files}, NewMetrics(prometheus.NewRegistry()),
+			slog.New(slog.NewTextHandler(io.Discard, nil)))
+		svc.SetControl(control)
+		svc.Assigned([]int32{0})
+		if err := svc.load(context.Background(), []int32{0}); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < len(msgs); i += batch {
+			if err := svc.HandlePartition(context.Background(), msgs[i:min(i+batch, len(msgs))]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var out []string
+		for _, r := range prod.records {
+			var a routingv1.Anomaly
+			if proto.Unmarshal(r.Value, &a) == nil && a.GetAnomalyId() != "" {
+				out = append(out, fmt.Sprintf("%s %s %s %s", a.GetPrefix(), a.GetPhase(), a.GetStartedAt().AsTime().Format("15:04:05.000"),
+					a.GetObservedAt().AsTime().Format("15:04:05.000")))
+			}
+		}
+		return out
+	}
+	want := run(len(msgs))
+	if len(want) == 0 {
+		t.Fatal("no anomalies at all; the test does not exercise the hold")
+	}
+	for _, batch := range []int{1, 3, 17, 64} {
+		if got := run(batch); strings.Join(got, "\n") != strings.Join(want, "\n") {
+			t.Fatalf("batches of %d gave different anomalies:\n%s\nwant:\n%s", batch, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+	t.Logf("%d anomaly records, identical for every batch size", len(want))
 }

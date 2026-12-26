@@ -102,6 +102,7 @@ type State struct {
 	incidents []*incident
 	open      []*anomaly           // open anomalies not in any incident
 	ended     map[string]time.Time // recently ended anomaly IDs
+	latest    time.Time            // the latest anomaly time loaded: where the partition's watermark resumes
 }
 
 // Load reads open incidents with their anomalies, open anomalies below the
@@ -157,6 +158,7 @@ func (s *Store) Load(ctx context.Context, keep func(asn uint32) bool) (State, er
 		if endedAt != nil {
 			c.endedAt = *endedAt
 		}
+		out.latest = maxTime(out.latest, c.startedAt, c.endedAt)
 		if inc := byID[c.incidentID]; inc != nil {
 			inc.anomalies = append(inc.anomalies, &c)
 			if c.open() {
@@ -198,4 +200,14 @@ func nullable(s string) any {
 		return nil
 	}
 	return s
+}
+
+func maxTime(ts ...time.Time) time.Time {
+	var m time.Time
+	for _, t := range ts {
+		if t.After(m) {
+			m = t
+		}
+	}
+	return m
 }

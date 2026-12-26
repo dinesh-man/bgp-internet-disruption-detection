@@ -46,6 +46,7 @@ Retention is a topic setting, defined where topics are created — never in serv
 | `routing.dlq` | 1 | `retention.bytes` 64 MiB, `retention.ms` 7 days, `segment.bytes` 16 MiB | `retention.ms` 7 days; alert on any growth |
 | `routing.anomalies` | 6 | `retention.bytes` 64 MiB per partition, `retention.ms` 7 days, `segment.bytes` 16 MiB | `retention.ms` 7 days (low volume) |
 | `routing.network-sizes` | 6 (same as `routing.anomalies`) | `cleanup.policy=compact`, `segment.ms` 1 h (segments must roll before they can be compacted), `segment.bytes` 16 MiB | Same |
+| `replay.raw`, `replay.normalized`, `replay.dlq`, `replay.anomalies`, `replay.network-sizes` | 1 each | Historical replays only ([validation](validation.md)): same formats as their `routing.*` counterparts. One partition so every run sees the same order. `retention.ms=-1` (records carry historical timestamps, which time-based retention would delete at once) with size caps of 4 GiB, 6 GiB, 64 MiB and 64 MiB; `replay.network-sizes` compacted | Not deployed; replays run on demand |
 
 **Measured density:** `routing.normalized` takes about 0.6 MB/s on disk (≈65 bytes per event after compression), so the local 1.5 GiB cap holds under an hour and production needs about 50 GiB per day per replica. The detector does not rely on long retention: it restarts from its own checkpoints ([architecture](architecture.md#the-detector)).
 

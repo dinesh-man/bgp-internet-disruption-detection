@@ -140,6 +140,7 @@ func (p *partitionState) evaluateOrigin(id uint32, a *altOrigin, t int64, r rule
 	case statusNormal:
 		if above {
 			p.setAltStatus(id, a, statusPending, t)
+			p.schedule(t+hold, id, a, t)
 		}
 	case statusPending:
 		switch {
@@ -162,6 +163,7 @@ func (p *partitionState) evaluateOrigin(id uint32, a *altOrigin, t int64, r rule
 	case statusLost:
 		if !above {
 			p.setAltStatus(id, a, statusRecovering, t)
+			p.schedule(t+hold, id, a, t)
 		}
 	case statusRecovering:
 		switch {

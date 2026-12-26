@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/netip"
+	"slices"
 	"strconv"
 	"time"
 
@@ -114,11 +115,14 @@ type partitionState struct {
 	watch     map[uint32]struct{}
 
 	// Origins (sparse: almost every prefix has exactly one, expected origin).
-	known    map[uint32][]uint32            // extra origins already present in the baseline (anycast, multi-homing)
-	cover    map[uint32]netip.Prefix        // new prefixes inside another network's block: the covering prefix
-	alt      map[uint32][]*altOrigin        // announcements by unexpected origins
-	altWatch map[*altOrigin]uint32          // alternate origins not in normal status → prefix id
-	covering *prefixtable.Table[coverEntry] // shared, read-only: every snapshot prefix → origin and peers
+	known    map[uint32][]uint32     // extra origins already present in the baseline (anycast, multi-homing)
+	cover    map[uint32]netip.Prefix // new prefixes inside another network's block: the covering prefix
+	alt      map[uint32][]*altOrigin // announcements by unexpected origins
+	altWatch map[*altOrigin]uint32   // alternate origins not in normal status → prefix id
+
+	deadlines      deadlineHeap                   // when pending and recovering holds end
+	deadlinesReady bool                           // false after loading or carrying over: rebuilt on first use
+	covering       *prefixtable.Table[coverEntry] // shared, read-only: every snapshot prefix → origin and peers
 }
 
 func newPartitionState(id int32, peers *peerTable, snapshotTime time.Time) *partitionState {
@@ -176,9 +180,15 @@ func (p *partitionState) addSnapshotRoute(prefix netip.Prefix, peer int, origin 
 	id := p.lookupOrAdd(prefix)
 	p.baseline(id).set(peer)
 	p.now(id).set(peer)
+	// With several origins in the snapshot (anycast, multi-homing) all are expected;
+	// the lowest AS number is the one named in reports, so the choice does not
+	// depend on the order snapshot files are read.
 	switch {
-	case origin == 0:
+	case origin == 0 || origin == p.origin[id]:
 	case p.origin[id] == 0:
+		p.origin[id] = origin
+	case origin < p.origin[id]:
+		p.known[id] = append(slices.DeleteFunc(p.known[id], func(o uint32) bool { return o == origin }), p.origin[id])
 		p.origin[id] = origin
 	case !p.expected(id, origin):
 		p.known[id] = append(p.known[id], origin)
@@ -258,16 +268,7 @@ func (p *partitionState) advance(t int64, r rules, emit func(transition)) {
 	if t > p.watermark {
 		p.watermark = t
 	}
-	for id := range p.watch {
-		if tr, ok := p.evaluate(id, p.watermark, r.th); ok {
-			emit(tr)
-		}
-	}
-	for a, id := range p.altWatch {
-		if tr, ok := p.evaluateOrigin(id, a, p.watermark, r); ok {
-			emit(tr)
-		}
-	}
+	p.expire(p.watermark, r, emit)
 }
 
 // evaluate applies the visibility-loss rule to one prefix at event time t.
@@ -293,6 +294,7 @@ func (p *partitionState) evaluate(id uint32, t int64, th Thresholds) (transition
 	case statusNormal:
 		if ratio < th.LossRatio {
 			p.setStatus(id, statusPending, t)
+			p.schedule(t+hold, id, nil, t)
 		}
 	case statusPending:
 		switch {
@@ -307,6 +309,7 @@ func (p *partitionState) evaluate(id uint32, t int64, th Thresholds) (transition
 	case statusLost:
 		if ratio >= th.RecoveryRatio {
 			p.setStatus(id, statusRecovering, t)
+			p.schedule(t+hold, id, nil, t)
 		}
 	case statusRecovering:
 		switch {

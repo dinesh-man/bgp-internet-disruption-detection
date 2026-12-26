@@ -40,6 +40,8 @@ type Config struct {
 	HTTPAddr           string        // HTTP_ADDR
 	LogLevel           slog.Level    // LOG_LEVEL
 	ShutdownTimeout    time.Duration // SHUTDOWN_TIMEOUT
+	Replay             bool          // REPLAY: replay mode; every topic, group and database must be a replay one
+	SnapshotTime       time.Time     // SNAPSHOT_TIME: use the snapshot taken at this time (replays), RFC 3339; empty: the latest
 }
 
 // LoadConfig reads the configuration from the environment and validates it.
@@ -73,9 +75,16 @@ func LoadConfig() (Config, error) {
 		HTTPAddr:        platform.Lookup(l, "HTTP_ADDR", ":8080", platform.String),
 		LogLevel:        platform.Lookup(l, "LOG_LEVEL", slog.LevelInfo, platform.LogLevel),
 		ShutdownTimeout: platform.Lookup(l, "SHUTDOWN_TIMEOUT", 30*time.Second, platform.Duration),
+		Replay:          platform.Lookup(l, "REPLAY", false, platform.Bool),
+		SnapshotTime:    platform.Lookup(l, "SNAPSHOT_TIME", time.Time{}, platform.Time),
 	}
 	if err := l.Err(); err != nil {
 		return Config{}, fmt.Errorf("config: %w", err)
+	}
+	if cfg.Replay {
+		// Today's RPKI records would misjudge historical announcements (many had no
+		// records then), so replays report every origin as RPKI unknown.
+		cfg.RPKIURL = ""
 	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, fmt.Errorf("config: %w", err)
@@ -115,6 +124,15 @@ func (c Config) Validate() error {
 	}
 	if c.SnapshotCheck <= 0 || c.CheckpointInterval <= 0 || c.ShutdownTimeout <= 0 || c.BuildWorkers < 1 {
 		errs = append(errs, errors.New("intervals, SHUTDOWN_TIMEOUT and BUILD_WORKERS must be positive"))
+	}
+	if c.Replay {
+		if c.SnapshotTime.IsZero() {
+			errs = append(errs, errors.New("replay mode needs SNAPSHOT_TIME: the historical snapshot to start from"))
+		}
+		errs = append(errs, platform.CheckReplayNames(map[string]string{
+			"INPUT_TOPIC": c.InputTopic, "OUTPUT_TOPIC": c.OutputTopic, "SIZES_TOPIC": c.SizesTopic,
+			"CONSUMER_GROUP": c.ConsumerGroup, "POSTGRES_URL": c.PostgresURL,
+		}))
 	}
 	return errors.Join(errs...)
 }

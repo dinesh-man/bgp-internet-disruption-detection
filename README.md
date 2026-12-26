@@ -129,7 +129,8 @@ Each program is built into its own container image and scales independently. Ser
 - [x] **Step 4b** — `detector`: origin changes and sub-prefix announcements by other networks, RPKI validation (Routinator), legitimate cases suppressed
 - [x] **Step 5a** — `correlator`: network incidents (visibility loss, possible hijack), sibling networks recognised, network sizes over a compacted topic, incidents and reports in PostgreSQL
 - [x] **Step 5b** — `correlator`: country incidents, evidence documents in MongoDB with content hash and expiry; long-open anomalies confirmed by a new snapshot end as the new normal
-- [ ] **Step 6** — Historical replay and validation (e.g. the October 2021 Facebook outage), including filling the detector's first-start gap from RIPE's 5-minute update files — *pipeline complete*
+- [x] **Step 6a** — Historical replay and validation: real past events (Egypt 2011, YouTube 2008, Facebook 2021) replayed through an isolated copy of the pipeline and checked for detection and reproducibility (`make replay EVENT=…`, [results](docs/validation.md))
+- [ ] **Step 6b** — Fast CI regression test on small RIS excerpts; detector first-start gap filled from RIPE's 5-minute update files — *pipeline complete*
 - [ ] **Step 7** — `api` and `notifier`
 - [ ] **Step 8** — Kubernetes deployment: Helm, KEDA autoscaling on consumer lag, observability
 

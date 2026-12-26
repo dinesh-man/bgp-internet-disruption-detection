@@ -1,0 +1,13 @@
+{
+  "name": "youtube-2008",
+  "description": "Pakistan Telecom (AS17557) announced 208.65.153.0/24 at 18:47 UTC on 24 February 2008 — a more specific piece of YouTube's 208.65.152.0/22 (AS36561) — and routers worldwide sent YouTube traffic to Pakistan for about two hours.",
+  "sources": [
+    "RIPE NCC, \"YouTube Hijacking: A RIPE NCC RIS case study\", March 2008",
+    "RIPE NCC RIS archive, rrc00-rrc16, 24 February 2008"
+  ],
+  "expect": [
+    {"title": "Possible hijack of YouTube (AS36561) by Pakistan Telecom (AS17557)", "kind": "possible_hijack",
+     "asn": 36561, "new_origin": 17557, "reference_time": "2008-02-24T18:47:45Z", "max_delay": "10m",
+     "must_include_prefix": "208.65.153.0/24"}
+  ]
+}

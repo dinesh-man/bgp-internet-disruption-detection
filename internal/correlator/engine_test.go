@@ -25,9 +25,9 @@ func (f fakeLookups) Siblings(a, b uint32) bool {
 
 var (
 	t0        = time.Date(2026, 12, 23, 3, 20, 0, 0, time.UTC)
-	testRules = Rules{Share: 0.5, MinPrefixes: 3, LargePrefixes: 50, LargeShare: 0.1, QuietPeriod: 15 * time.Minute, SizeMaxAge: 24 * time.Hour}
+	testRules = Rules{Share: 0.5, MinPrefixes: 3, LargePrefixes: 30, LargeShare: 0.1, QuietPeriod: 15 * time.Minute, SizeMaxAge: 24 * time.Hour}
 	lookups   = fakeLookups{
-		sizes: map[uint32]int{64500: 6, 64600: 1000, 64700: 400},
+		sizes: map[uint32]int{64500: 6, 64600: 1000, 64700: 400, 64900: 330, 64910: 290},
 		nets: map[uint32]Network{
 			64500: {Name: "EXAMPLE-NET", Org: "Example Telecom Ltd", Country: "IN"},
 			64511: {Name: "OTHER-NET", Org: "Other Inc", Country: "CN"},
@@ -83,8 +83,9 @@ func TestVisibilityIncidentLifecycle(t *testing.T) {
 	}
 	e.Apply(visibility(64500, 3, true, t0.Add(time.Minute))) // 3 of 6 = 50%
 	inc := e.networks[64500].vis
-	if inc == nil || inc.current != 3 || !inc.startedAt.Equal(t0.Add(time.Second)) || inc.networkPrefixes != 6 {
-		t.Fatalf("want an incident of 3 prefixes starting at the earliest anomaly, got %+v", inc)
+	// It starts when the rule first held — the third prefix's loss — not at the first.
+	if inc == nil || inc.current != 3 || !inc.startedAt.Equal(t0.Add(3*time.Second)) || inc.networkPrefixes != 6 {
+		t.Fatalf("want an incident of 3 prefixes starting with the anomaly that crossed the threshold, got %+v", inc)
 	}
 	e.Apply(visibility(64500, 4, true, t0.Add(2*time.Minute)))
 	if inc.current != 4 || inc.peak != 4 {
@@ -130,9 +131,10 @@ func TestLargeNetworksNeedManyPrefixes(t *testing.T) {
 		want bool
 	}{
 		"Amazon-style churn: 60 of 1000 (6%)": {64600, 60, false},
-		"50 of 400 (12.5%)":                   {64700, 50, true},
-		"unknown size, 49 prefixes":           {64800, 49, false},
-		"unknown size, 50 prefixes":           {64800, 50, true},
+		"Facebook 2021: 43 of 330 (13%)":      {64900, 43, true},
+		"29 of 290 (10%): too few prefixes":   {64910, 29, false},
+		"unknown size, 29 prefixes":           {64800, 29, false},
+		"unknown size, 30 prefixes":           {64800, 30, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := NewEngine(testRules, lookups)
@@ -212,7 +214,7 @@ func TestRestoreContinuesOpenIncident(t *testing.T) {
 		}
 	}
 	r := NewEngine(testRules, lookups)
-	r.restore(st)
+	r.restore(0, st)
 	r.Apply(visibility(64500, 1, true, t0.Add(2*time.Minute))) // replay after restart: ignored
 	r.Apply(visibility(64500, 4, true, t0.Add(3*time.Minute)))
 	if got := r.networks[64500].vis; got == nil || got.id != inc.id || got.current != 3 {
@@ -224,5 +226,62 @@ func TestSummaryWhenPeakExceedsNormalSize(t *testing.T) {
 	inc := &incident{kind: kindVisibility, asn: 64500, startedAt: t0, open: true, peak: 12, current: 12, networkPrefixes: 11}
 	if s := summarise(inc, lookups); !strings.Contains(s, "12 prefixes at peak, at least all 11 it normally announces") {
 		t.Fatalf("summary: %q", s)
+	}
+}
+
+func TestQuietPeriodUsesTheIncidentsOwnPartition(t *testing.T) {
+	// Network 64500 is on partition 1; partition 2 races ahead (as in a fast replay).
+	e := NewEngine(testRules, lookups)
+	e.owner = func(asn uint32) int32 {
+		if asn == 64500 {
+			return 1
+		}
+		return 2
+	}
+	for i := 1; i <= 3; i++ {
+		e.Apply(visibility(64500, i, true, t0))
+	}
+	for i := 1; i <= 3; i++ {
+		e.Apply(visibility(64500, i, false, t0.Add(time.Minute)))
+	}
+	e.Apply(visibility(64999, 1, true, t0.Add(3*time.Hour))) // another partition, hours ahead
+	e.Advance()
+	if inc := e.networks[64500].vis; inc == nil || !inc.open {
+		t.Fatal("incident closed by another partition's progress")
+	}
+	e.Apply(visibility(64500, 9, true, t0.Add(10*time.Minute))) // its own partition reaches 03:30, within the quiet period
+	e.Advance()
+	if inc := e.networks[64500].vis; inc == nil || inc.current != 1 {
+		t.Fatal("a prefix failing within the quiet period (by its partition's clock) must rejoin the incident")
+	}
+}
+
+func TestIncidentsCloseIndependentlyOfBatches(t *testing.T) {
+	// The incident becomes quiet at 03:36 (last recovery 03:21 + 15 min); a prefix
+	// fails again at 03:37. Whether Advance (end of a batch) runs in between must
+	// not matter: the failure comes after the quiet period, so it opens a new incident.
+	feed := func(advanceBetween bool) (closed int, newIncident bool) {
+		e := NewEngine(testRules, lookups)
+		for i := 1; i <= 3; i++ {
+			e.Apply(visibility(64500, i, true, t0))
+		}
+		for i := 1; i <= 3; i++ {
+			e.Apply(visibility(64500, i, false, t0.Add(time.Minute)))
+		}
+		first := e.networks[64500].vis
+		if advanceBetween {
+			e.Apply(visibility(64999, 1, true, t0.Add(16*time.Minute+30*time.Second)))
+			e.Advance()
+		}
+		for i := 4; i <= 6; i++ {
+			e.Apply(visibility(64500, i, true, t0.Add(17*time.Minute)))
+		}
+		e.Advance()
+		return len(e.takeStats().Closed), e.networks[64500].vis != nil && e.networks[64500].vis != first
+	}
+	c1, n1 := feed(false)
+	c2, n2 := feed(true)
+	if c1 != 1 || c2 != 1 || !n1 || !n2 {
+		t.Fatalf("results differ with batch boundaries: closed %d/%d, new incident %v/%v", c1, c2, n1, n2)
 	}
 }

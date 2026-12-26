@@ -90,7 +90,9 @@ func (s *Service) publish(ctx context.Context, e event) error {
 		{Key: "source", Value: e.msg.GetSource()},
 		{Key: "schema", Value: schemaRoutingEvent},
 	}
-	rec := kafka.Record{Key: []byte(e.key), Value: value, Headers: headers}
+	// The record time is the observation time, so time-based offset lookups (the
+	// detector replays from a snapshot's time) also work for replayed history.
+	rec := kafka.Record{Key: []byte(e.key), Value: value, Headers: headers, Timestamp: e.msg.GetEventTime().AsTime()}
 	if !e.broadcast {
 		s.prod.Produce(ctx, rec, s.onDelivery)
 		s.metrics.Events.WithLabelValues(kindOf(e.msg)).Inc()

@@ -41,6 +41,7 @@ type Config struct {
 	HTTPAddr        string        // HTTP_ADDR
 	LogLevel        slog.Level    // LOG_LEVEL
 	ShutdownTimeout time.Duration // SHUTDOWN_TIMEOUT
+	Replay          bool          // REPLAY: replay mode; every topic, group and database must be a replay one
 }
 
 // LoadConfig reads the configuration from the environment and validates it.
@@ -58,7 +59,7 @@ func LoadConfig() (Config, error) {
 		Rules: Rules{
 			Share:         platform.Lookup(l, "INCIDENT_SHARE", 0.5, platform.Float),
 			MinPrefixes:   platform.Lookup(l, "INCIDENT_MIN_PREFIXES", 3, platform.Int),
-			LargePrefixes: platform.Lookup(l, "LARGE_MIN_PREFIXES", 50, platform.Int),
+			LargePrefixes: platform.Lookup(l, "LARGE_MIN_PREFIXES", 30, platform.Int),
 			LargeShare:    platform.Lookup(l, "LARGE_SHARE", 0.1, platform.Float),
 			QuietPeriod:   platform.Lookup(l, "QUIET_PERIOD", 15*time.Minute, platform.Duration),
 			SizeMaxAge:    platform.Lookup(l, "SIZE_MAX_AGE", 24*time.Hour, platform.Duration),
@@ -70,6 +71,7 @@ func LoadConfig() (Config, error) {
 		HTTPAddr:        platform.Lookup(l, "HTTP_ADDR", ":8080", platform.String),
 		LogLevel:        platform.Lookup(l, "LOG_LEVEL", slog.LevelInfo, platform.LogLevel),
 		ShutdownTimeout: platform.Lookup(l, "SHUTDOWN_TIMEOUT", 10*time.Second, platform.Duration),
+		Replay:          platform.Lookup(l, "REPLAY", false, platform.Bool),
 	}
 	if err := l.Err(); err != nil {
 		return Config{}, fmt.Errorf("config: %w", err)
@@ -106,6 +108,12 @@ func (c Config) Validate() error {
 	}
 	if r.CountryMinNetworks < 2 || r.CountryWindow <= 0 || r.CountryShare <= 0 || r.CountryShare > 1 {
 		errs = append(errs, errors.New("COUNTRY_MIN_NETWORKS must be at least 2, COUNTRY_WINDOW positive and COUNTRY_SHARE in (0, 1]"))
+	}
+	if c.Replay {
+		errs = append(errs, platform.CheckReplayNames(map[string]string{
+			"ANOMALY_TOPIC": c.AnomalyTopic, "SIZES_TOPIC": c.SizesTopic, "CONSUMER_GROUP": c.ConsumerGroup,
+			"POSTGRES_URL": c.PostgresURL, "MONGO_URL": c.MongoURL,
+		}))
 	}
 	return errors.Join(errs...)
 }

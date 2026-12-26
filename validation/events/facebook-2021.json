@@ -1,0 +1,12 @@
+{
+  "name": "facebook-2021",
+  "description": "Facebook (AS32934) withdrew the routes to its DNS servers and other prefixes at about 15:39 UTC on 4 October 2021; Facebook, Instagram and WhatsApp were unreachable until about 21:00 UTC.",
+  "sources": [
+    "Cloudflare, \"Understanding How Facebook Disappeared from the Internet\", 4 October 2021",
+    "RIPE NCC RIS archive, rrc00, rrc01, rrc03, rrc12, 4 October 2021"
+  ],
+  "expect": [
+    {"title": "Facebook (AS32934) loses visibility", "kind": "visibility_loss", "asn": 32934,
+     "reference_time": "2021-10-04T15:39:00Z", "max_delay": "15m", "min_prefixes": 3}
+  ]
+}

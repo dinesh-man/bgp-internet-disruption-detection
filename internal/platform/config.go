@@ -71,6 +71,12 @@ func Int64(s string) (int64, error) { return strconv.ParseInt(s, 10, 64) }
 // Float parses a floating-point number.
 func Float(s string) (float64, error) { return strconv.ParseFloat(s, 64) }
 
+// Bool parses "true", "false", "1", "0" and similar.
+func Bool(s string) (bool, error) { return strconv.ParseBool(s) }
+
+// Time parses an RFC 3339 time such as "2011-01-27T16:00:00Z".
+func Time(s string) (time.Time, error) { return time.Parse(time.RFC3339, s) }
+
 // List splits a comma-separated value, trimming spaces and dropping empty items.
 func List(s string) ([]string, error) {
 	var out []string

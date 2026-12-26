@@ -24,6 +24,7 @@ type Config struct {
 	HTTPAddr        string        // HTTP_ADDR
 	LogLevel        slog.Level    // LOG_LEVEL
 	ShutdownTimeout time.Duration // SHUTDOWN_TIMEOUT
+	Replay          bool          // REPLAY: replay mode; every topic, group and database must be a replay one
 }
 
 // LoadConfig reads the configuration from the environment and validates it.
@@ -40,6 +41,7 @@ func LoadConfig() (Config, error) {
 		HTTPAddr:        platform.Lookup(l, "HTTP_ADDR", ":8080", platform.String),
 		LogLevel:        platform.Lookup(l, "LOG_LEVEL", slog.LevelInfo, platform.LogLevel),
 		ShutdownTimeout: platform.Lookup(l, "SHUTDOWN_TIMEOUT", 10*time.Second, platform.Duration),
+		Replay:          platform.Lookup(l, "REPLAY", false, platform.Bool),
 	}
 	if err := l.Err(); err != nil {
 		return Config{}, fmt.Errorf("config: %w", err)
@@ -69,6 +71,12 @@ func (c Config) Validate() error {
 	}
 	if c.ShutdownTimeout <= 0 {
 		errs = append(errs, errors.New("SHUTDOWN_TIMEOUT must be positive"))
+	}
+	if c.Replay {
+		errs = append(errs, platform.CheckReplayNames(map[string]string{
+			"INPUT_TOPIC": c.InputTopic, "OUTPUT_TOPIC": c.OutputTopic, "DLQ_TOPIC": c.DLQTopic,
+			"CONSUMER_GROUP": c.ConsumerGroup, "POSTGRES_URL": c.PostgresURL,
+		}))
 	}
 	return errors.Join(errs...)
 }

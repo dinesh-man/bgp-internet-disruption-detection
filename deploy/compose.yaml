@@ -104,6 +104,16 @@ services:
         # routing.network-sizes: log-compacted (latest count per key kept forever), co-partitioned
         # with routing.anomalies; segments roll hourly so compaction can run
         create routing.network-sizes 6 cleanup.policy=compact,segment.ms=3600000,segment.bytes=16777216
+        # Replay topics (make replay): the same pipeline for historical events, kept apart from
+        # live data. One partition each, so every stage sees events in exactly the same order
+        # on every run (reproducible evidence). Records carry historical timestamps, so
+        # time-based retention is off (retention.ms=-1) and only size caps apply; the replay
+        # job pauses while the replay normalizer is behind, so nothing is deleted unprocessed.
+        create replay.raw 1 retention.ms=-1,retention.bytes=4294967296,segment.bytes=67108864
+        create replay.normalized 1 retention.ms=-1,retention.bytes=6442450944,segment.bytes=67108864
+        create replay.dlq 1 retention.ms=-1,retention.bytes=67108864,segment.bytes=16777216
+        create replay.anomalies 1 retention.ms=-1,retention.bytes=67108864,segment.bytes=16777216
+        create replay.network-sizes 1 cleanup.policy=compact,segment.ms=3600000,segment.bytes=16777216
 
   # PostgreSQL 18. Local-only passwords below can be overridden in deploy/.env.
   # Inside the compose network: postgres:5432. From the host: localhost:5433.
@@ -363,7 +373,146 @@ services:
     ports:
       - "8084:8080"            # health and metrics: http://localhost:8084/metrics
 
+  # ---- Historical replay (make replay EVENT=...): profile "replay" only ----
+  # The same images as the live pipeline, a second time, on replay topics and the
+  # bgp_replay / evidence_replay databases. REPLAY=true makes each service refuse to
+  # start unless every topic, group and database is a replay one. The window comes
+  # from the event file (validation/events/<event>.env) via REPLAY_* variables.
+
+  migrate-replay:
+    <<: *go-service
+    profiles: ["replay"]
+    restart: "no"
+    image: bgp-disruption/migrate:local
+    depends_on:
+      db-logins:
+        condition: service_completed_successfully
+    environment:
+      GOOSE_DBSTRING: postgres://migrator:${MIGRATOR_DB_PASSWORD:-migrator-local-only}@postgres:5432/bgp_replay?sslmode=disable
+
+  # Copies the current reference data into bgp_replay (names and countries come from
+  # today's registry — a documented limitation for historical events).
+  replay-refdata:
+    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    profiles: ["replay"]
+    restart: "no"
+    user: "70:70"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      migrate-replay:
+        condition: service_completed_successfully
+    entrypoint: ["sh", "-ec", "psql -q -c 'TRUNCATE refdata.address_blocks, refdata.networks, refdata.load_runs' bgp_replay && pg_dump --data-only --schema=refdata bgp | psql -q bgp_replay && echo 'reference data copied'"]
+    environment:
+      PGHOST: postgres
+      PGUSER: migrator
+      PGPASSWORD: ${MIGRATOR_DB_PASSWORD:-migrator-local-only}
+
+  normalizer-replay:
+    <<: *go-service
+    profiles: ["replay"]
+    restart: "no"
+    image: bgp-disruption/normalizer:local
+    depends_on:
+      replay-refdata:
+        condition: service_completed_successfully
+    environment:
+      REPLAY: "true"
+      KAFKA_BROKERS: kafka:9092
+      INPUT_TOPIC: replay.raw
+      OUTPUT_TOPIC: replay.normalized
+      DLQ_TOPIC: replay.dlq
+      CONSUMER_GROUP: normalizer-replay
+      POSTGRES_URL: postgres://normalizer:${NORMALIZER_DB_PASSWORD:-normalizer-local-only}@postgres:5432/bgp_replay?sslmode=disable
+      LOG_LEVEL: info
+      GOMEMLIMIT: 440MiB
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 512M
+    ports:
+      - "8092:8080"
+
+  detector-replay:
+    <<: *go-service
+    profiles: ["replay"]
+    restart: "no"
+    image: bgp-disruption/detector:local
+    depends_on:
+      migrate-replay:
+        condition: service_completed_successfully
+    environment:
+      REPLAY: "true"
+      SNAPSHOT_TIME: ${REPLAY_SNAPSHOT_TIME:-}
+      COLLECTORS: ${REPLAY_COLLECTORS:-}
+      KAFKA_BROKERS: kafka:9092
+      INPUT_TOPIC: replay.normalized
+      OUTPUT_TOPIC: replay.anomalies
+      SIZES_TOPIC: replay.network-sizes
+      CONSUMER_GROUP: detector-replay
+      POSTGRES_URL: postgres://detector:${DETECTOR_DB_PASSWORD:-detector-local-only}@postgres:5432/bgp_replay?sslmode=disable
+      LOG_LEVEL: info
+      GOMEMLIMIT: 1750MiB
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+    volumes:
+      - detector-cache:/var/cache/app   # historical snapshots are cached under their own names
+    ports:
+      - "8093:8080"
+
+  correlator-replay:
+    <<: *go-service
+    profiles: ["replay"]
+    restart: "no"
+    image: bgp-disruption/correlator:local
+    depends_on:
+      replay-refdata:
+        condition: service_completed_successfully
+      mongo-init:
+        condition: service_completed_successfully
+    environment:
+      REPLAY: "true"
+      KAFKA_BROKERS: kafka:9092
+      ANOMALY_TOPIC: replay.anomalies
+      SIZES_TOPIC: replay.network-sizes
+      CONSUMER_GROUP: correlator-replay
+      POSTGRES_URL: postgres://correlator:${CORRELATOR_DB_PASSWORD:-correlator-local-only}@postgres:5432/bgp_replay?sslmode=disable
+      MONGO_URL: mongodb://correlator:${CORRELATOR_MONGO_PASSWORD:-correlator-mongo-local-only}@mongo:27017/evidence_replay?authSource=evidence
+      LOG_LEVEL: info
+      GOMEMLIMIT: 320MiB
+    ports:
+      - "8094:8080"
+
+  # Publishes the event's archive update files to replay.raw and exits.
+  replay:
+    <<: *go-service
+    profiles: ["replay"]
+    restart: "no"
+    build:
+      <<: *go-build
+      args:
+        SERVICE: replay
+    image: bgp-disruption/replay:local
+    environment:
+      KAFKA_BROKERS: kafka:9092
+      REPLAY_TOPIC: replay.raw
+      LAG_GROUP: normalizer-replay
+      FROM: ${REPLAY_FROM:-}
+      UNTIL: ${REPLAY_UNTIL:-}
+      COLLECTORS: ${REPLAY_COLLECTORS:-}
+      LOG_LEVEL: info
+    volumes:
+      - replay-cache:/var/cache/app     # downloaded update files, kept for repeated runs
+
 volumes:
+  replay-cache:
   go-mod-cache:
   go-build-cache:
   golangci-cache:

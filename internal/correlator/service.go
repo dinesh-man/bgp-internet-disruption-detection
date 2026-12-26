@@ -46,7 +46,9 @@ func (s *Service) SetEvidence(e EvidenceSaver, retention time.Duration) {
 
 // NewService creates a service.
 func NewService(engine *Engine, store StateStore, lookups Lookups, partitions int, m *Metrics, log *slog.Logger) *Service {
-	return &Service{engine: engine, store: store, lookups: lookups, partitions: partitions, metrics: m, log: log, loaded: map[int32]bool{}}
+	s := &Service{engine: engine, store: store, lookups: lookups, partitions: partitions, metrics: m, log: log, loaded: map[int32]bool{}}
+	engine.owner = s.owner
+	return s
 }
 
 func (s *Service) owner(asn uint32) int32 {
@@ -66,7 +68,7 @@ func (s *Service) HandlePartition(ctx context.Context, msgs []kafka.Message) err
 		if err != nil {
 			return err
 		}
-		s.engine.restore(l)
+		s.engine.restore(p, l)
 		s.loaded[p] = true
 		s.log.Info("partition state loaded", "partition", p, "open_incidents", len(l.incidents), "open_anomalies", len(l.open))
 	}

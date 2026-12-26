@@ -33,6 +33,9 @@ type Record struct {
 	// true, for example to send the same event to every partition.
 	Partition         int32
 	ExplicitPartition bool
+	// Timestamp is the record's time (Kafka CreateTime); zero means now. Setting it
+	// to the event time keeps time-based offset lookups correct for replays.
+	Timestamp time.Time
 }
 
 // ProducerConfig configures a Producer.
@@ -95,7 +98,7 @@ func (p *Producer) Produce(ctx context.Context, rec Record, done func(error)) {
 }
 
 func (p *Producer) record(rec Record) *kgo.Record {
-	r := &kgo.Record{Topic: rec.Topic, Key: rec.Key, Value: rec.Value}
+	r := &kgo.Record{Topic: rec.Topic, Key: rec.Key, Value: rec.Value, Timestamp: rec.Timestamp}
 	if len(rec.Headers) > 0 {
 		r.Headers = make([]kgo.RecordHeader, len(rec.Headers))
 		for i, h := range rec.Headers {

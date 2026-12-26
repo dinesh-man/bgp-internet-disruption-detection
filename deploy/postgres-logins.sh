@@ -12,7 +12,8 @@
 #   detector         detector: reads and writes its checkpoints in schema "detector"
 #   correlator       correlator: writes incidents in schema "incidents"; member of refdata_reader
 #
-# bgp_test mirrors bgp so integration tests never touch local data.
+# bgp_test mirrors bgp so integration tests never touch local data; bgp_replay
+# holds the results of historical replays (make replay), separate from live data.
 # Connection settings come from PGHOST, PGUSER, PGPASSWORD and PGDATABASE.
 set -eu
 
@@ -34,8 +35,10 @@ GRANT refdata_reader TO normalizer, correlator;
 
 ALTER DATABASE bgp OWNER TO migrator;
 SELECT 'CREATE DATABASE bgp_test OWNER migrator' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'bgp_test') \gexec
+SELECT 'CREATE DATABASE bgp_replay OWNER migrator' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'bgp_replay') \gexec
 
 REVOKE ALL ON DATABASE bgp FROM PUBLIC;
 REVOKE ALL ON DATABASE bgp_test FROM PUBLIC;
-GRANT CONNECT ON DATABASE bgp, bgp_test TO refdata, refdata_reader, detector, correlator;
+REVOKE ALL ON DATABASE bgp_replay FROM PUBLIC;
+GRANT CONNECT ON DATABASE bgp, bgp_test, bgp_replay TO refdata, refdata_reader, detector, correlator;
 SQL

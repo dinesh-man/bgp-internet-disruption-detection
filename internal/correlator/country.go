@@ -28,6 +28,7 @@ type netIncident struct {
 	current   int
 	size      int
 	warming   bool
+	member    bool // already part of a country incident
 }
 
 // countryIncident is several networks of one country losing visibility at about
@@ -40,27 +41,31 @@ type countryIncident struct {
 	endedAt         time.Time
 	members         []string // network incident IDs
 	countryPrefixes int
-	peak            int // most prefixes affected at once (sum of members' current)
-	current         int
-	affected        int // sum of members' peaks
+	current         int // prefixes of open members affected right now
+	affected        int // sum of the members' peaks
 	warming         bool
 	summary         string
 	evidenceHash    string
 }
 
-// decideCountries applies the country rule to the open network incidents. An
-// open country incident gains further networks of its country whose incidents
-// start no earlier than one window before it, and closes when all its members
-// have closed. Otherwise a new one opens when at least CountryMinNetworks
-// networks of a country start incidents within CountryWindow of each other and
-// together hold at least CountryShare of the country's normal prefixes. It returns
-// the country incidents that changed, and those that opened and closed.
+// decideCountries applies the country rule. It depends only on the network
+// incidents' event times — never on when the rollup happens to run — so a fast
+// replay gives the same result as the live pipeline:
+//   - a country incident forms when at least CountryMinNetworks networks of a
+//     country start incidents within CountryWindow of each other (open or already
+//     closed) and together hold at least CountryShare of its normal prefixes;
+//   - further incidents of the country join if they start no earlier than one
+//     window before it and while it is still active (a member still open, or
+//     before the last member ended);
+//   - it closes when all members have closed, at the last member's end.
+//
+// It returns the country incidents that changed, and those that opened and closed.
 func decideCountries(nets []netIncident, open map[string]*countryIncident, totals map[string]int, r Rules) (changed, opened, closed []*countryIncident) {
 	byID := map[string]netIncident{}
 	byCountry := map[string][]netIncident{}
 	for _, n := range nets {
 		byID[n.id] = n
-		if n.open && n.country != "" {
+		if n.country != "" && (!n.member || open[n.country] != nil) {
 			byCountry[n.country] = append(byCountry[n.country], n)
 		}
 	}
@@ -80,16 +85,22 @@ func decideCountries(nets []netIncident, open map[string]*countryIncident, total
 		slices.SortFunc(cands, func(a, b netIncident) int { return a.startedAt.Compare(b.startedAt) })
 		ci := open[country]
 		if ci == nil {
-			ci = newCountryIncident(country, cands, totals[country], r)
+			var fresh []netIncident
+			for _, n := range cands {
+				if !n.member {
+					fresh = append(fresh, n)
+				}
+			}
+			ci = newCountryIncident(country, fresh, totals[country], r)
 			if ci == nil {
 				continue
 			}
 			opened = append(opened, ci)
-		} else {
-			for _, n := range cands {
-				if !slices.Contains(ci.members, n.id) && !n.startedAt.Before(ci.startedAt.Add(-r.CountryWindow)) {
-					ci.members = append(ci.members, n.id)
-				}
+		}
+		for _, n := range cands {
+			if !slices.Contains(ci.members, n.id) && !n.member && !n.startedAt.Before(ci.startedAt.Add(-r.CountryWindow)) &&
+				activeAt(ci.members, byID, n.startedAt) {
+				ci.members = append(ci.members, n.id)
 			}
 		}
 		ci.current, ci.affected = 0, 0
@@ -106,7 +117,6 @@ func decideCountries(nets []netIncident, open map[string]*countryIncident, total
 				lastEnd = n.endedAt
 			}
 		}
-		ci.peak = max(ci.peak, ci.current)
 		if !anyOpen {
 			ci.open, ci.endedAt = false, lastEnd
 			closed = append(closed, ci)
@@ -114,6 +124,18 @@ func decideCountries(nets []netIncident, open map[string]*countryIncident, total
 		changed = append(changed, ci)
 	}
 	return changed, opened, closed
+}
+
+// activeAt reports whether a country incident with these members was still active
+// at t: some member started by then and had not ended yet.
+func activeAt(members []string, nets map[string]netIncident, t time.Time) bool {
+	for _, id := range members {
+		n := nets[id]
+		if !n.startedAt.After(t) && (n.open || n.endedAt.After(t)) {
+			return true
+		}
+	}
+	return false
 }
 
 // newCountryIncident looks for a window of CountryWindow in which enough networks
@@ -272,7 +294,7 @@ func (c *CountryRollup) once(ctx context.Context) error {
 				peak_prefixes = excluded.peak_prefixes, networks = excluded.networks, warming_up = excluded.warming_up,
 				summary = excluded.summary, evidence_hash = excluded.evidence_hash, updated_at = now()`,
 			ci.id, kindCountry, status(ci.open), ci.country, ci.startedAt, endedAt, ci.countryPrefixes,
-			ci.affected, ci.current, ci.peak, len(ci.members), ci.warming, ci.summary, ci.evidenceHash)
+			ci.affected, ci.current, ci.affected, len(ci.members), ci.warming, ci.summary, ci.evidenceHash)
 		for _, m := range ci.members {
 			batch.Queue(`INSERT INTO incidents.country_members (country_incident_id, incident_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, ci.id, m)
 		}
@@ -297,13 +319,13 @@ func (c *CountryRollup) once(ctx context.Context) error {
 func loadOpenCountries(ctx context.Context, tx pgx.Tx) (map[string]*countryIncident, error) {
 	open := map[string]*countryIncident{}
 	rows, err := tx.Query(ctx, `
-		SELECT id, country, started_at, coalesce(network_prefixes, 0), peak_prefixes, warming_up
+		SELECT id, country, started_at, coalesce(network_prefixes, 0), warming_up
 		FROM incidents.incidents WHERE kind = $1 AND status = 'open'`, kindCountry)
 	if err != nil {
 		return nil, fmt.Errorf("load country incidents: %w", err)
 	}
 	var ci countryIncident
-	if _, err := pgx.ForEachRow(rows, []any{&ci.id, &ci.country, &ci.startedAt, &ci.countryPrefixes, &ci.peak, &ci.warming}, func() error {
+	if _, err := pgx.ForEachRow(rows, []any{&ci.id, &ci.country, &ci.startedAt, &ci.countryPrefixes, &ci.warming}, func() error {
 		c := ci
 		c.open = true
 		open[c.country] = &c
@@ -327,14 +349,18 @@ func loadOpenCountries(ctx context.Context, tx pgx.Tx) (map[string]*countryIncid
 	return open, err
 }
 
-// loadNetIncidents reads open network visibility incidents and the members of
-// open country incidents.
+// loadNetIncidents reads network visibility incidents that started within two
+// days of the latest one (event time, so a replay of an old event finds its
+// incidents), with whether each is already part of a country incident, plus the
+// members of open country incidents.
 func loadNetIncidents(ctx context.Context, tx pgx.Tx) ([]netIncident, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT id, asn, country, status = 'open', started_at, coalesce(ended_at, started_at),
-			peak_prefixes, current_prefixes, coalesce(network_prefixes, 0), warming_up
-		FROM incidents.incidents
-		WHERE kind = 'visibility_loss' AND country IS NOT NULL AND (status = 'open' OR id IN (
+		WITH latest AS (SELECT max(started_at) AS t FROM incidents.incidents WHERE kind = 'visibility_loss')
+		SELECT i.id, i.asn, i.country, i.status = 'open', i.started_at, coalesce(i.ended_at, i.started_at),
+			i.peak_prefixes, i.current_prefixes, coalesce(i.network_prefixes, 0), i.warming_up,
+			EXISTS (SELECT 1 FROM incidents.country_members m WHERE m.incident_id = i.id)
+		FROM incidents.incidents i, latest
+		WHERE i.kind = 'visibility_loss' AND i.country IS NOT NULL AND (i.started_at > latest.t - interval '2 days' OR i.id IN (
 			SELECT m.incident_id FROM incidents.country_members m
 			JOIN incidents.incidents c ON c.id = m.country_incident_id WHERE c.status = 'open'))`)
 	if err != nil {
@@ -345,7 +371,7 @@ func loadNetIncidents(ctx context.Context, tx pgx.Tx) ([]netIncident, error) {
 		n   netIncident
 		asn int64
 	)
-	_, err = pgx.ForEachRow(rows, []any{&n.id, &asn, &n.country, &n.open, &n.startedAt, &n.endedAt, &n.peak, &n.current, &n.size, &n.warming}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&n.id, &asn, &n.country, &n.open, &n.startedAt, &n.endedAt, &n.peak, &n.current, &n.size, &n.warming, &n.member}, func() error {
 		c := n
 		c.asn = uint32(asn) //nolint:gosec // stored from a uint32
 		out = append(out, c)
@@ -361,7 +387,7 @@ func countryEvidence(ci *countryIncident, nets map[string]netIncident, l Lookups
 	doc := Evidence{
 		ID: ci.id, Kind: kindCountry, Status: status(ci.open), Country: ci.country, StartedAt: ci.startedAt.UTC(),
 		Rules: rules, NetworkPrefixes: ci.countryPrefixes, AffectedPrefixes: ci.affected, CurrentPrefixes: ci.current,
-		PeakPrefixes: ci.peak, Summary: ci.summary, UpdatedAt: time.Now().UTC(),
+		PeakPrefixes: ci.affected, Summary: ci.summary, UpdatedAt: time.Now().UTC(),
 	}
 	timeline := []TimelineEntry{{At: doc.StartedAt, Event: "opened"}}
 	for _, id := range ci.members {

@@ -65,6 +65,7 @@ func run() error {
 		BaseURL:    cfg.SnapshotBaseURL,
 		Collectors: cfg.Collectors,
 		Dir:        cfg.SnapshotDir,
+		Time:       cfg.SnapshotTime,
 		// No total timeout (large files are slow); stalled downloads are aborted by
 		// the downloader, and a server that never answers by the header timeout.
 		HTTP: &http.Client{Transport: &http.Transport{

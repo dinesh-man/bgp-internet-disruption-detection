@@ -1,0 +1,539 @@
+{
+  "event": "youtube-2008",
+  "checked_at": "2026-12-25T18:02:03.050464595Z",
+  "results": [
+    {
+      "title": "Possible hijack of YouTube (AS36561) by Pakistan Telecom (AS17557)",
+      "passed": true,
+      "detail": "found: started 2008-02-24 18:47:59 UTC (+14s from the reference), 1 prefixes",
+      "incident": {
+        "id": "5c1d2a6e2ad182f8db3c6880d2f667e8",
+        "kind": "possible_hijack",
+        "asn": 36561,
+        "new_origin": 17557,
+        "country": "US",
+        "started_at": "2008-02-24T18:47:59Z",
+        "peak_prefixes": 1,
+        "evidence_hash": "29b727e2f06edd5fd678fef524f00a87d4a2e3a332cc89ce0a32fce80894143c",
+        "summary": "Possible hijack or misconfiguration: 1 prefix of AS36561 (YOUTUBE, US) announced by AS17557 (PKTELECOM-AS-PK, PK), from 2008-02-24 18:47 UTC to 2008-02-24 21:02 UTC (2h14m0s). RPKI: unknown for 1. AS17557 is not registered to the same organisation as AS36561. Cause not established."
+      },
+      "delay_seconds": 14
+    }
+  ],
+  "reproducible": "all 51 incidents have identical evidence hashes",
+  "incidents": [
+    {
+      "id": "2fa5ac956b55f5778f430b37d4e08365",
+      "kind": "visibility_loss",
+      "asn": 5655,
+      "country": "US",
+      "started_at": "2008-02-24T16:00:35Z",
+      "peak_prefixes": 5,
+      "evidence_hash": "031387238076844206d51230c757f4f9db03602eb4e2857f2d71e8f9ac9e50c4",
+      "summary": "AS5655 (DECADE-DOM, US) lost visibility of 5 prefixes at peak, at least all 5 it normally announces, from 2008-02-24 16:00 UTC to 2008-02-24 17:10 UTC (1h10m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "16b652378289a002b940a043ecd3640c",
+      "kind": "visibility_loss",
+      "asn": 8320,
+      "started_at": "2008-02-24T16:31:56Z",
+      "peak_prefixes": 3,
+      "evidence_hash": "0e7aac9ad42245e97ba8e71e53005dd93a05fb9896dc771b95c1315c370235d9",
+      "summary": "AS8320 lost visibility of 3 prefixes at peak, at least all 3 it normally announces, from 2008-02-24 16:31 UTC to 2008-02-24 17:57 UTC (1h25m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "e876da078ab59350365bc110f9987511",
+      "kind": "visibility_loss",
+      "asn": 13224,
+      "started_at": "2008-02-24T16:32:02Z",
+      "peak_prefixes": 10,
+      "evidence_hash": "bfc875ba6e376bf7424fce12b74d715a621c775324e7f05718708f66302f64d4",
+      "summary": "AS13224 lost visibility of 10 prefixes at peak, at least all 10 it normally announces, from 2008-02-24 16:32 UTC to 2008-02-24 17:57 UTC (1h25m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "f065b165aa43a89e40958e771fbee249",
+      "kind": "visibility_loss",
+      "asn": 29039,
+      "country": "UG",
+      "started_at": "2008-02-24T16:32:02Z",
+      "peak_prefixes": 3,
+      "evidence_hash": "ff900210fdb27aaf5904a1a6577dc615cb61087807840d48c9ecc793903b4dd1",
+      "summary": "AS29039 (ECHOTEL-UG, UG) lost visibility of 3 of its 6 prefixes (50%) at peak, from 2008-02-24 16:32 UTC to 2008-02-24 17:59 UTC (1h27m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "45f8762cfaa189b465d0eeaf5d3710e0",
+      "kind": "visibility_loss",
+      "asn": 39345,
+      "country": "RO",
+      "started_at": "2008-02-24T16:39:14Z",
+      "peak_prefixes": 5,
+      "evidence_hash": "d0978f4afd36ac57cfc31477b01ac1e1a2521f095496e3544b3545b507783b53",
+      "summary": "AS39345 (BTS-AS BTS TELECOM SRL, RO) lost visibility of 5 of its 6 prefixes (83%) at peak, from 2008-02-24 16:39 UTC to 2008-02-24 17:04 UTC (25m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "47e97fe42f4cce80d81b703ed998970c",
+      "kind": "visibility_loss",
+      "asn": 36966,
+      "started_at": "2008-02-24T16:40:34Z",
+      "peak_prefixes": 3,
+      "evidence_hash": "f2b93c52572b4e91283ed927cd95af6d74819f1e8aaef8ef703a991f1be2c16e",
+      "summary": "AS36966 lost visibility of 3 prefixes at peak, at least all 3 it normally announces, from 2008-02-24 16:40 UTC to 2008-02-24 17:11 UTC (31m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "c5dadc845252f1c54369e0c57fd0fd43",
+      "kind": "visibility_loss",
+      "asn": 15399,
+      "country": "KE",
+      "started_at": "2008-02-24T16:41:11Z",
+      "peak_prefixes": 11,
+      "evidence_hash": "bb4e6be5f6e2ee74f3bd4f2f94b55c1d8aef228cb5973e10339eaa85e0f9ff32",
+      "summary": "AS15399 (Wananchi Group (Kenya) Limited, KE) lost visibility of 11 of its 12 prefixes (92%) at peak, from 2008-02-24 16:41 UTC. 5 prefixes are still affected. Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "fe441a5b95e5cc912c1e0ebf7737594d",
+      "kind": "visibility_loss",
+      "asn": 27685,
+      "started_at": "2008-02-24T16:51:33Z",
+      "peak_prefixes": 14,
+      "evidence_hash": "0db59c46b0f5c97e6b97b19db463b9a7e487740b6de0c74fd1e01fe9ee3e9ea8",
+      "summary": "AS27685 lost visibility of 14 of its 16 prefixes (88%) at peak, from 2008-02-24 16:51 UTC to 2008-02-24 16:58 UTC (7m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "472721b5612174ecb0d852dc0faad111",
+      "kind": "visibility_loss",
+      "asn": 3328,
+      "started_at": "2008-02-24T16:51:49Z",
+      "peak_prefixes": 4,
+      "evidence_hash": "0cac1b9912f4c7ee3eb6e2a1396bba7ea54405e9b54e8303262b27183365ecd4",
+      "summary": "AS3328 lost visibility of 4 prefixes at peak, at least all 4 it normally announces, from 2008-02-24 16:51 UTC to 2008-02-24 17:30 UTC (39m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "43653f580bc75362b29a8bf1aec2a9ab",
+      "kind": "visibility_loss",
+      "asn": 27693,
+      "country": "BR",
+      "started_at": "2008-02-24T17:27:42Z",
+      "peak_prefixes": 15,
+      "evidence_hash": "fb1647be3f27acabfb83322a9e21c4f58d0b665814a7ce183e743915d75040c1",
+      "summary": "AS27693 (AS27693, BR) lost visibility of 15 prefixes at peak, at least all 15 it normally announces, from 2008-02-24 17:27 UTC to 2008-02-24 17:54 UTC (27m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "945fe1888effe412b81ec1a0d275d9f1",
+      "kind": "possible_hijack",
+      "asn": 209,
+      "new_origin": 14241,
+      "country": "US",
+      "started_at": "2008-02-24T17:35:34Z",
+      "peak_prefixes": 4,
+      "evidence_hash": "c388d9928ee8185b52ec8bc897f6388b409475706cf31808f199320b639901f9",
+      "summary": "Possible hijack or misconfiguration: 4 prefixes of AS209 (CENTURYLINK-US-LEGACY-QWEST, US) announced by AS14241 (ONE-AS, US), from 2008-02-24 17:35 UTC to 2008-02-24 18:48 UTC (1h13m0s). RPKI: unknown for 4. AS14241 is not registered to the same organisation as AS209. Cause not established."
+    },
+    {
+      "id": "3d0817d7632123b8bf47eceaaab2b438",
+      "kind": "visibility_loss",
+      "asn": 5655,
+      "country": "US",
+      "started_at": "2008-02-24T17:42:04Z",
+      "peak_prefixes": 5,
+      "evidence_hash": "404edf665e3d44d6ce20c2213a9fd7eab30efd1a677fe9b3851d24f258505dd2",
+      "summary": "AS5655 (DECADE-DOM, US) lost visibility of 5 prefixes at peak, at least all 5 it normally announces, from 2008-02-24 17:42 UTC to 2008-02-24 17:44 UTC (3m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "9686008fbb7abf3159d47e04c7e9ac2c",
+      "kind": "possible_hijack",
+      "asn": 8657,
+      "new_origin": 36881,
+      "country": "PT",
+      "started_at": "2008-02-24T17:54:07Z",
+      "peak_prefixes": 1,
+      "evidence_hash": "02859b89040d0da0a8121d594c872cf81c75933e7bedc2edf1a82f19f2dae3c5",
+      "summary": "Possible hijack or misconfiguration: 1 prefix of AS8657 (MEO-INTERNACIONAL MEO, PT) announced by AS36881 (Multitel Servicos de Telecomunicacoes, AO), from 2008-02-24 17:54 UTC. RPKI: unknown for 1. AS36881 is not registered to the same organisation as AS8657. Cause not established."
+    },
+    {
+      "id": "886a1aead4fa33421d9858e5ab54121e",
+      "kind": "visibility_loss",
+      "asn": 4324,
+      "country": "US",
+      "started_at": "2008-02-24T18:07:59Z",
+      "peak_prefixes": 4,
+      "evidence_hash": "fac65bd340ba66dd7364dc9aedf6f33f1f030a99726d3a307bb2e92c6795d614",
+      "summary": "AS4324 (WHC-NET, US) lost visibility of 4 prefixes at peak, at least all 4 it normally announces, from 2008-02-24 18:07 UTC to 2008-02-24 18:44 UTC (36m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "8eb0921270cbe651118f3a7022eb39ef",
+      "kind": "visibility_loss",
+      "asn": 16732,
+      "country": "AR",
+      "started_at": "2008-02-24T18:15:05Z",
+      "peak_prefixes": 30,
+      "evidence_hash": "9682d3c69edad42631f790ae5fe811e6c1dcaa1d449de5d75286b72e25e2d99f",
+      "summary": "AS16732 (AS16732, AR) lost visibility of 30 prefixes at peak, at least all 30 it normally announces, from 2008-02-24 18:15 UTC to 2008-02-24 18:28 UTC (13m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "3eee99a319de431fd93e37b4a2c693ba",
+      "kind": "possible_hijack",
+      "asn": 701,
+      "new_origin": 31759,
+      "country": "US",
+      "started_at": "2008-02-24T18:19:34Z",
+      "peak_prefixes": 2,
+      "evidence_hash": "10a17c009fdd95bbb0dfdc4652299c0bdfe69eb1b4e957eea3ee3ab3e1994d43",
+      "summary": "Possible hijack or misconfiguration: 2 prefixes of AS701 (UUNET, US) announced by AS31759 (LARABIDA, US), from 2008-02-24 18:19 UTC. RPKI: unknown for 2. AS31759 is not registered to the same organisation as AS701. Cause not established."
+    },
+    {
+      "id": "76b48e176e142552ce83fbb1c660e40b",
+      "kind": "possible_hijack",
+      "asn": 22867,
+      "new_origin": 10255,
+      "country": "CA",
+      "started_at": "2008-02-24T18:23:44Z",
+      "peak_prefixes": 1,
+      "evidence_hash": "101350ddfdbb1698ad5f1c5619be6895c69ea028d31ac9b5497bd8925f24da4a",
+      "summary": "Possible hijack or misconfiguration: 1 prefix of AS22867 (HEARST-CONNECT, CA) announced by AS10255 (SINISTER, US), from 2008-02-24 18:23 UTC. RPKI: unknown for 1. AS10255 is not registered to the same organisation as AS22867. Cause not established."
+    },
+    {
+      "id": "704e09fa714928868d0fd044a2f51848",
+      "kind": "visibility_loss",
+      "asn": 5655,
+      "country": "US",
+      "started_at": "2008-02-24T18:31:42Z",
+      "peak_prefixes": 3,
+      "evidence_hash": "c1aebc77829d8889341bf916b9ec213849a4abf0e7368ec876bd1640f0403077",
+      "summary": "AS5655 (DECADE-DOM, US) lost visibility of 3 of its 5 prefixes (60%) at peak, from 2008-02-24 18:31 UTC. 3 prefixes are still affected. Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "10832765e808d64f82208605431c67a5",
+      "kind": "visibility_loss",
+      "asn": 16609,
+      "country": "US",
+      "started_at": "2008-02-24T18:33:18Z",
+      "peak_prefixes": 3,
+      "evidence_hash": "c9a60c08e87c2ea98892706368754ee4993fd331f24b91e85d083c68a99801c7",
+      "summary": "AS16609 (THE-AERO-GROUP-AS16609, US) lost visibility of 3 prefixes at peak, at least all 3 it normally announces, from 2008-02-24 18:33 UTC to 2008-02-24 18:39 UTC (6m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "111cc5c3b18e9b3dad2790f287bb7da8",
+      "kind": "visibility_loss",
+      "asn": 30101,
+      "country": "US",
+      "started_at": "2008-02-24T18:33:18Z",
+      "peak_prefixes": 5,
+      "evidence_hash": "f98bebb4cc284bfb319ce98db2ed2dd972d225d1de262ce1a956d9e7d1fcc0c3",
+      "summary": "AS30101 (CSEINS-AS, US) lost visibility of 5 prefixes at peak, at least all 5 it normally announces, from 2008-02-24 18:33 UTC to 2008-02-24 18:38 UTC (5m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "837ea8195d1244088f1ee71195564e3e",
+      "kind": "possible_hijack",
+      "asn": 19108,
+      "new_origin": 6395,
+      "country": "US",
+      "started_at": "2008-02-24T18:34:22Z",
+      "peak_prefixes": 1,
+      "evidence_hash": "da3ad7a4ad51a20079a0b9db5a8b803df014320f48f6e3a5c1dee7f835c5bd7b",
+      "summary": "Possible hijack or misconfiguration: 1 prefix of AS19108 (SUDDENLINK-COMMUNICATIONS, US) announced by AS6395 (LVLT-6395, US), from 2008-02-24 18:34 UTC to 2008-02-24 18:37 UTC (3m0s). RPKI: unknown for 1. AS6395 is not registered to the same organisation as AS19108. Cause not established."
+    },
+    {
+      "id": "904c2f3b4c57bb425cc71b7fa4304c98",
+      "kind": "possible_hijack",
+      "asn": 40081,
+      "new_origin": 40638,
+      "country": "US",
+      "started_at": "2008-02-24T18:39:53Z",
+      "peak_prefixes": 1,
+      "evidence_hash": "4d5afe74fb9c68277af9ac5c1d05f50a2ccafc3c721625f0be4720e310315e46",
+      "summary": "Possible hijack or misconfiguration: 2 prefixes of AS40081 (HEXIUM-HOSTING-AS1, US) announced by AS40638 (PASON-SYSTEMS-USA, US), from 2008-02-24 18:39 UTC to 2008-02-24 21:39 UTC (2h59m0s). RPKI: unknown for 2. AS40638 is not registered to the same organisation as AS40081. Cause not established."
+    },
+    {
+      "id": "5c1d2a6e2ad182f8db3c6880d2f667e8",
+      "kind": "possible_hijack",
+      "asn": 36561,
+      "new_origin": 17557,
+      "country": "US",
+      "started_at": "2008-02-24T18:47:59Z",
+      "peak_prefixes": 1,
+      "evidence_hash": "29b727e2f06edd5fd678fef524f00a87d4a2e3a332cc89ce0a32fce80894143c",
+      "summary": "Possible hijack or misconfiguration: 1 prefix of AS36561 (YOUTUBE, US) announced by AS17557 (PKTELECOM-AS-PK, PK), from 2008-02-24 18:47 UTC to 2008-02-24 21:02 UTC (2h14m0s). RPKI: unknown for 1. AS17557 is not registered to the same organisation as AS36561. Cause not established."
+    },
+    {
+      "id": "80b944e5b99315899a822e5b41ba61d9",
+      "kind": "visibility_loss",
+      "asn": 43766,
+      "country": "SA",
+      "started_at": "2008-02-24T18:53:09Z",
+      "peak_prefixes": 3,
+      "evidence_hash": "efe230337512394177a039eab068d7d0d057824194e5849d86d33fc9a3c1a40f",
+      "summary": "AS43766 (MTC-KSA-AS Mobile Telecommunication Company Saudi Arabia Joint-Stock company, SA) lost visibility of 3 prefixes at peak, at least all 3 it normally announces, from 2008-02-24 18:53 UTC to 2008-02-24 19:32 UTC (40m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "1235b8498df72fef13f4d04c9a067d03",
+      "kind": "visibility_loss",
+      "asn": 39569,
+      "started_at": "2008-02-24T19:06:02Z",
+      "peak_prefixes": 4,
+      "evidence_hash": "326259701a99fb4d7a65e7a69fe62e7da716675fe5262f35c8cad04e0b01ba17",
+      "summary": "AS39569 lost visibility of 4 prefixes at peak, at least all 4 it normally announces, from 2008-02-24 19:06 UTC to 2008-02-24 19:08 UTC (3m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "c8b951e00d1e76f375ba512e39289d80",
+      "kind": "possible_hijack",
+      "asn": 19108,
+      "new_origin": 6395,
+      "country": "US",
+      "started_at": "2008-02-24T19:15:50Z",
+      "peak_prefixes": 2,
+      "evidence_hash": "6b92903c58b2ae1b0f6c7ff31b04c7bfb156b101d061b30cb8556874154d866d",
+      "summary": "Possible hijack or misconfiguration: 2 prefixes of AS19108 (SUDDENLINK-COMMUNICATIONS, US) announced by AS6395 (LVLT-6395, US), from 2008-02-24 19:15 UTC to 2008-02-24 19:19 UTC (3m0s). RPKI: unknown for 2. AS6395 is not registered to the same organisation as AS19108. Cause not established."
+    },
+    {
+      "id": "1251a02d7cc97a6ffa1a51d5db5d9a1a",
+      "kind": "visibility_loss",
+      "asn": 21502,
+      "country": "FR",
+      "started_at": "2008-02-24T19:16:05Z",
+      "peak_prefixes": 6,
+      "evidence_hash": "7bf64d25ce5144f4e8d68355731e8a00a0543f2ac90d308119520b054f6d7c55",
+      "summary": "AS21502 (ASN-NUMERICABLE Societe Francaise Du Radiotelephone, FR) lost visibility of 6 of its 12 prefixes (50%) at peak, from 2008-02-24 19:16 UTC to 2008-02-24 20:03 UTC (48m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "6f7da1169b51cd1839f0509e49438ac7",
+      "kind": "visibility_loss",
+      "asn": 39220,
+      "country": "DE",
+      "started_at": "2008-02-24T19:18:02Z",
+      "peak_prefixes": 5,
+      "evidence_hash": "6bed53117b198c8816c30f0670755ef6dbf80249e7c7feafd8932cab5f9be3a5",
+      "summary": "AS39220 (XTOM-39220 xTom GmbH, DE) lost visibility of 5 of its 10 prefixes (50%) at peak, from 2008-02-24 19:18 UTC to 2008-02-24 19:20 UTC (3m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "d56223012a96eaec985bcb35be8c3e76",
+      "kind": "visibility_loss",
+      "asn": 30200,
+      "country": "US",
+      "started_at": "2008-02-24T19:21:47Z",
+      "peak_prefixes": 3,
+      "evidence_hash": "1dbd4416eda3b00310f84c4c58e58c62f35bcc577cf752a479ceae33507261df",
+      "summary": "AS30200 (DERBY, US) lost visibility of 3 of its 6 prefixes (50%) at peak, from 2008-02-24 19:21 UTC to 2008-02-24 19:24 UTC (2m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "9f7a257c1b486465c683dbdfe12a37ad",
+      "kind": "visibility_loss",
+      "asn": 19834,
+      "country": "US",
+      "started_at": "2008-02-24T19:27:33Z",
+      "peak_prefixes": 59,
+      "evidence_hash": "b3e35eaa9d09df658e800745145d9e19284c248f25939a503f895f0f9fe3ebcd",
+      "summary": "AS19834 (CNVR-ORD, US) lost visibility of 59 prefixes at peak, at least all 59 it normally announces, from 2008-02-24 19:27 UTC to 2008-02-24 20:42 UTC (1h15m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "50ab8067590036976a090fbf1924ba06",
+      "kind": "possible_hijack",
+      "asn": 10461,
+      "new_origin": 35931,
+      "country": "US",
+      "started_at": "2008-02-24T19:56:23Z",
+      "peak_prefixes": 1,
+      "evidence_hash": "7a467bf068bb2dae4e574bc525102111285532c120688de2a98b5c02328a7ce8",
+      "summary": "Possible hijack or misconfiguration: 1 prefix of AS10461 (EZE-CASTLE-SOFTWARE-LLC, US) announced by AS35931 (VIZTEK-HQ, US), from 2008-02-24 19:56 UTC. RPKI: unknown for 1. AS35931 is not registered to the same organisation as AS10461. Cause not established."
+    },
+    {
+      "id": "0c272aa7d2f5d05118a24b3daf5c2f99",
+      "kind": "visibility_loss",
+      "asn": 30200,
+      "country": "US",
+      "started_at": "2008-02-24T19:57:40Z",
+      "peak_prefixes": 3,
+      "evidence_hash": "3b7104fd2600b3e3bfb6ddbeebcbb311a960bc5c7a6332d618ae430ae2709e00",
+      "summary": "AS30200 (DERBY, US) lost visibility of 3 of its 6 prefixes (50%) at peak, from 2008-02-24 19:57 UTC to 2008-02-24 20:02 UTC (5m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "d60b3c5797cf3f9b03fc58c415eab694",
+      "kind": "possible_hijack",
+      "asn": 9237,
+      "new_origin": 38143,
+      "country": "HK",
+      "started_at": "2008-02-24T20:04:43Z",
+      "peak_prefixes": 2,
+      "evidence_hash": "1b51fc38dcfc0a70e7eec8ba33d92bb7515002860f676275e38baccb46076fbb",
+      "summary": "Possible hijack or misconfiguration: 2 prefixes of AS9237 (HKTGO-HK, HK) announced by AS38143 (BLUELINE-AS-ID, ID), from 2008-02-24 20:04 UTC. RPKI: unknown for 2. AS38143 is not registered to the same organisation as AS9237. Cause not established."
+    },
+    {
+      "id": "bab536e6d9e3a8aeecb00385ae45bac2",
+      "kind": "visibility_loss",
+      "asn": 33893,
+      "started_at": "2008-02-24T20:26:36Z",
+      "peak_prefixes": 3,
+      "evidence_hash": "d80630aec1485b379e02572c3d0e2233374bf3895a65107591a520a23393b461",
+      "summary": "AS33893 lost visibility of 3 prefixes at peak, at least all 3 it normally announces, from 2008-02-24 20:26 UTC to 2008-02-24 20:39 UTC (13m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "68928f943406eb81c2122e2aafd4fd0a",
+      "kind": "visibility_loss",
+      "asn": 41719,
+      "country": "RU",
+      "started_at": "2008-02-24T20:28:07Z",
+      "peak_prefixes": 8,
+      "evidence_hash": "425694bd005cf5ab7f8f2d5bacbbd169066089329cea2aedabf177c596a16840",
+      "summary": "AS41719 (SKTVSPEKTR-AS SKTV Spektr LLC, RU) lost visibility of 8 prefixes at peak, at least all 8 it normally announces, from 2008-02-24 20:28 UTC to 2008-02-24 20:37 UTC (10m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "34511ed93773c65271e17ae558c6decc",
+      "kind": "visibility_loss",
+      "asn": 24620,
+      "country": "LV",
+      "started_at": "2008-02-24T20:28:12Z",
+      "peak_prefixes": 9,
+      "evidence_hash": "7135b819192d8578e5637446ceab659394501009388a5ebb636c6e82a6d577ee",
+      "summary": "AS24620 (RTU Rigas Tehniska Universitate, LV) lost visibility of 9 of its 14 prefixes (64%) at peak, from 2008-02-24 20:28 UTC to 2008-02-24 20:37 UTC (10m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "b45f8d6441792f50daf8dcedaae18675",
+      "kind": "visibility_loss",
+      "asn": 4324,
+      "country": "US",
+      "started_at": "2008-02-24T20:30:57Z",
+      "peak_prefixes": 4,
+      "evidence_hash": "9c96dfa26c7fb0feac65940d45c36366a60226c9673cc352326c33163acdaab6",
+      "summary": "AS4324 (WHC-NET, US) lost visibility of 4 prefixes at peak, at least all 4 it normally announces, from 2008-02-24 20:30 UTC to 2008-02-24 20:39 UTC (8m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "6c5537b446cc82f44ff4d426e3be631c",
+      "kind": "visibility_loss",
+      "asn": 24620,
+      "country": "LV",
+      "started_at": "2008-02-24T20:52:49Z",
+      "peak_prefixes": 9,
+      "evidence_hash": "91e8fda62d490d0e1d0da79d0b45db7103f81c948eccbe4210620265c6968322",
+      "summary": "AS24620 (RTU Rigas Tehniska Universitate, LV) lost visibility of 9 of its 14 prefixes (64%) at peak, from 2008-02-24 20:52 UTC to 2008-02-24 21:21 UTC (28m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "c154ebd32aa1998f0bb6e9adc464c745",
+      "kind": "possible_hijack",
+      "asn": 21792,
+      "new_origin": 27169,
+      "country": "US",
+      "started_at": "2008-02-24T20:57:20Z",
+      "peak_prefixes": 1,
+      "evidence_hash": "c46463734bb897b0b9a2bd424099fde4eaa51a2de64b2fd22e7e9e95eb4088db",
+      "summary": "Possible hijack or misconfiguration: 1 prefix of AS21792 (FLAGLERHOSPITALINC, US) announced by AS27169 (RYAN-AS, US), from 2008-02-24 20:57 UTC to 2008-02-24 21:00 UTC (3m0s). RPKI: unknown for 1. AS27169 is not registered to the same organisation as AS21792. Cause not established."
+    },
+    {
+      "id": "c5995f5fa1c13c793e0da410e474b472",
+      "kind": "visibility_loss",
+      "asn": 41719,
+      "country": "RU",
+      "started_at": "2008-02-24T20:57:45Z",
+      "peak_prefixes": 8,
+      "evidence_hash": "6d1d35eda67b25cbfdefd4cb7691ec7c2196d340bc0de53138acc427bfdf3d75",
+      "summary": "AS41719 (SKTVSPEKTR-AS SKTV Spektr LLC, RU) lost visibility of 8 prefixes at peak, at least all 8 it normally announces, from 2008-02-24 20:57 UTC to 2008-02-24 21:45 UTC (47m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "2569eef392eea634a5cf0279e568035b",
+      "kind": "visibility_loss",
+      "asn": 4324,
+      "country": "US",
+      "started_at": "2008-02-24T21:03:01Z",
+      "peak_prefixes": 4,
+      "evidence_hash": "2eb427948a781d432e4eed1a9dea50dcecbe0220b961d6d4a92154c73d4dec31",
+      "summary": "AS4324 (WHC-NET, US) lost visibility of 4 prefixes at peak, at least all 4 it normally announces, from 2008-02-24 21:03 UTC to 2008-02-24 21:13 UTC (10m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "43882e57b6d3fe050d5f047353299bb2",
+      "kind": "visibility_loss",
+      "asn": 25306,
+      "country": "IR",
+      "started_at": "2008-02-24T21:12:36Z",
+      "peak_prefixes": 17,
+      "evidence_hash": "9fc47e2e5473a49e247b254b44aa9478335f73610d07b3fa9394205cf74e906c",
+      "summary": "AS25306 (INSTITUTE-ISIRAN IsIran, IR) lost visibility of 17 prefixes at peak, at least all 17 it normally announces, from 2008-02-24 21:12 UTC to 2008-02-24 21:16 UTC (4m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "cb15e263a2622bb5a00c735d65654419",
+      "kind": "visibility_loss",
+      "asn": 19834,
+      "country": "US",
+      "started_at": "2008-02-24T21:17:20Z",
+      "peak_prefixes": 59,
+      "evidence_hash": "5fb5809b72838ed0c0b60ccbdef53e6352cefe402d2ef5f3b7315296b1deb225",
+      "summary": "AS19834 (CNVR-ORD, US) lost visibility of 59 prefixes at peak, at least all 59 it normally announces, from 2008-02-24 21:17 UTC. 59 prefixes are still affected. Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "0537e20cf69224d8349aaaf28e6a07d6",
+      "kind": "visibility_loss",
+      "asn": 25145,
+      "country": "TR",
+      "started_at": "2008-02-24T21:21:58Z",
+      "peak_prefixes": 21,
+      "evidence_hash": "18071e322e3561d83456081a1c37c3c42d2f38d043a4d588a54e6a988dcecac8",
+      "summary": "AS25145 (AS-TEKNOTEL Teknotel Telekomunikasyon Sanayi Ve Ticaret A.S., TR) lost visibility of 21 of its 28 prefixes (75%) at peak, from 2008-02-24 21:21 UTC to 2008-02-24 21:24 UTC (3m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "8ef87424108ab318f195af7c0769e703",
+      "kind": "visibility_loss",
+      "asn": 16592,
+      "country": "SV",
+      "started_at": "2008-02-24T21:35:13Z",
+      "peak_prefixes": 4,
+      "evidence_hash": "b774ebdea05fb82b8e249c7635f7c0dea253454f8409cdac2e690a60cc256033",
+      "summary": "AS16592 (AS16592, SV) lost visibility of 4 of its 7 prefixes (57%) at peak, from 2008-02-24 21:35 UTC to 2008-02-24 21:39 UTC (4m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "5d888b0a6386ff593ea2bd0700e574d4",
+      "kind": "visibility_loss",
+      "asn": 33893,
+      "started_at": "2008-02-24T21:36:52Z",
+      "peak_prefixes": 3,
+      "evidence_hash": "aa1d06a858b6e44dde04c7e20a9532788c5373d1df3410f83fa8b3fe9e1c3827",
+      "summary": "AS33893 lost visibility of 3 prefixes at peak, at least all 3 it normally announces, from 2008-02-24 21:36 UTC to 2008-02-24 21:41 UTC (4m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "d4d0a6bd7343ea4d47d83e918f981033",
+      "kind": "visibility_loss",
+      "asn": 24620,
+      "country": "LV",
+      "started_at": "2008-02-24T21:38:07Z",
+      "peak_prefixes": 9,
+      "evidence_hash": "7dd6b86e908b531a7f7fb37578e9e464f19c87b4b1404d94a63484a36c504338",
+      "summary": "AS24620 (RTU Rigas Tehniska Universitate, LV) lost visibility of 9 of its 14 prefixes (64%) at peak, from 2008-02-24 21:38 UTC to 2008-02-24 21:43 UTC (5m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "07172f16f5bb3e4d66880a697371e2c8",
+      "kind": "visibility_loss",
+      "asn": 41079,
+      "country": "PL",
+      "started_at": "2008-02-24T21:53:38Z",
+      "peak_prefixes": 7,
+      "evidence_hash": "9b1f04fbda69bfa37fe9d7c7a70fea2b73096acd79b79cac40b3a49f9684f105",
+      "summary": "AS41079 (CF-GDA Cyber_Folks S.A., PL) lost visibility of 7 of its 11 prefixes (64%) at peak, from 2008-02-24 21:53 UTC to 2008-02-24 22:02 UTC (9m0s). Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "d50f4d81752bd8c8a2973c43a8f1ed3f",
+      "kind": "visibility_loss",
+      "asn": 17660,
+      "country": "BT",
+      "started_at": "2008-02-24T21:58:36Z",
+      "peak_prefixes": 4,
+      "evidence_hash": "92d9a9dc637881deec7b853cd56a2dc31ec303bc8098b90592dc954b0976c25c",
+      "summary": "AS17660 (DRUKNET-AS, BT) lost visibility of 4 of its 6 prefixes (67%) at peak, from 2008-02-24 21:58 UTC. 4 prefixes are still affected. Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "f58132dbfe0fd2e1653a8b86577ee19e",
+      "kind": "visibility_loss",
+      "asn": 19885,
+      "country": "US",
+      "started_at": "2008-02-24T22:11:23Z",
+      "peak_prefixes": 3,
+      "evidence_hash": "60b2033e40752c301289e10f3338ff9c9b33660d95c6fabec3e0d6281d8d66d9",
+      "summary": "AS19885 (ISOCENTRIC, US) lost visibility of 3 prefixes at peak, at least all 3 it normally announces, from 2008-02-24 22:11 UTC. 3 prefixes are still affected. Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    },
+    {
+      "id": "cf5d4452e44e165006af0b947a2adcad",
+      "kind": "visibility_loss",
+      "asn": 25332,
+      "country": "BG",
+      "started_at": "2008-02-24T22:23:03Z",
+      "peak_prefixes": 10,
+      "evidence_hash": "b9800f1589fe446d72738f1751be311cea533e2d4ca788f1238110dad2c3f068",
+      "summary": "AS25332 (LINKOS-AS Linkos Ltd., BG) lost visibility of 10 prefixes at peak, at least all 10 it normally announces, from 2008-02-24 22:23 UTC. 10 prefixes are still affected. Cause not established; BGP visibility alone does not prove that users lost connectivity."
+    }
+  ]
+}

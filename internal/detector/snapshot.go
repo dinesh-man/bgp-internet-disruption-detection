@@ -3,8 +3,8 @@ package detector
 import (
 	"compress/gzip"
 	"context"
+	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -18,16 +18,18 @@ import (
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/kafka"
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/mrt"
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/prefixtable"
+	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform/ris"
 )
 
 // Snapshots keeps the latest RIS routing table snapshot ("bview") of every
-// collector in a local cache directory. Files are downloaded completely before
-// being read — a 400 MB download streamed straight into the parser can break
-// halfway — and only re-downloaded when RIPE has published a newer one.
+// collector in a local cache directory — or, for a replay, the snapshot taken at
+// Time. Files are downloaded completely before being read and only re-downloaded
+// when RIPE has published a newer one.
 type Snapshots struct {
 	BaseURL    string // https://data.ris.ripe.net
 	Collectors []string
 	Dir        string
+	Time       time.Time // zero: the latest snapshot
 	HTTP       *http.Client
 	Log        *slog.Logger
 }
@@ -43,21 +45,31 @@ type SnapshotFile struct {
 func (s *Snapshots) Sync(ctx context.Context) ([]SnapshotFile, bool, error) {
 	files := make([]SnapshotFile, len(s.Collectors))
 	changed := make([]bool, len(s.Collectors))
+	dl := &ris.Downloader{HTTP: s.HTTP, Log: s.Log}
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(4)
 	for i, c := range s.Collectors {
 		g.Go(func() error {
 			path := filepath.Join(s.Dir, c+"-bview.gz")
-			var (
-				err  error
-				part partial
-			)
-			for attempt := 1; attempt <= 6; attempt++ {
-				if changed[i], err = s.download(gctx, c, path, &part); err == nil || gctx.Err() != nil {
-					break
+			var err error
+			if s.Time.IsZero() {
+				changed[i], err = dl.Fetch(gctx, ris.SnapshotURL(s.BaseURL, c, s.Time), path)
+			} else {
+				// Older archives name snapshots by minute: most collectors' 16:00
+				// snapshot of January 2011 is "1559". Try the minute before and after.
+				for _, t := range []time.Time{s.Time, s.Time.Add(-time.Minute), s.Time.Add(time.Minute)} {
+					path = filepath.Join(s.Dir, c+"-bview."+t.UTC().Format("20060102.1504")+".gz")
+					if changed[i], err = dl.Fetch(gctx, ris.SnapshotURL(s.BaseURL, c, t), path); !errors.Is(err, ris.ErrNotFound) {
+						break
+					}
 				}
-				s.Log.Warn("snapshot download interrupted", "collector", c, "attempt", attempt, "error", err, "resumable", part.etag != "")
-				time.Sleep(time.Duration(attempt) * 2 * time.Second)
+			}
+			switch {
+			case errors.Is(err, ris.ErrNotFound) && !s.Time.IsZero():
+				s.Log.Info("no snapshot from this collector at that time; skipped", "collector", c, "time", s.Time)
+				return nil // a collector that did not exist yet
+			case err == nil && changed[i]:
+				s.Log.Info("snapshot downloaded", "collector", c)
 			}
 			files[i] = SnapshotFile{collector: c, path: path}
 			return err
@@ -66,116 +78,11 @@ func (s *Snapshots) Sync(ctx context.Context) ([]SnapshotFile, bool, error) {
 	if err := g.Wait(); err != nil {
 		return nil, false, fmt.Errorf("snapshots: %w", err)
 	}
+	files = slices.DeleteFunc(files, func(f SnapshotFile) bool { return f.path == "" })
+	if len(files) == 0 {
+		return nil, false, errors.New("snapshots: none available")
+	}
 	return files, slices.Contains(changed, true), nil
-}
-
-// partial remembers which file version an interrupted download was fetching, so
-// the next attempt can resume it.
-type partial struct {
-	etag         string
-	lastModified string
-	total        int64
-}
-
-// download fetches the collector's snapshot into path unless the cached copy is
-// current. It writes to a temporary file and renames it only once complete. After
-// an interruption it resumes with an HTTP range request; If-Range makes the server
-// send the whole file instead if a newer version was published meanwhile, so two
-// versions are never mixed.
-func (s *Snapshots) download(ctx context.Context, collector, path string, part *partial) (bool, error) {
-	url := s.BaseURL + "/" + collector + "/latest-bview.gz"
-	tmp := path + ".part"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return false, err
-	}
-	var have int64
-	if fi, err := os.Stat(tmp); err == nil && part.etag != "" {
-		have = fi.Size()
-		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", have))
-		req.Header.Set("If-Range", part.etag)
-	} else {
-		_ = os.Remove(tmp) // left by an earlier process: version unknown, start over
-		*part = partial{}
-		if fi, err := os.Stat(path); err == nil {
-			req.Header.Set("If-Modified-Since", fi.ModTime().UTC().Format(http.TimeFormat))
-		}
-	}
-	resp, err := s.HTTP.Do(req)
-	if err != nil {
-		return false, err
-	}
-	defer resp.Body.Close()
-
-	flags := os.O_CREATE | os.O_WRONLY
-	switch resp.StatusCode {
-	case http.StatusNotModified:
-		return false, nil
-	case http.StatusPartialContent:
-		var start, end int64
-		if _, err := fmt.Sscanf(resp.Header.Get("Content-Range"), "bytes %d-%d/%d", &start, &end, &part.total); err != nil || start != have {
-			*part = partial{}
-			return false, fmt.Errorf("GET %s: unexpected Content-Range %q", url, resp.Header.Get("Content-Range"))
-		}
-		flags |= os.O_APPEND
-	case http.StatusOK:
-		*part = partial{etag: resp.Header.Get("ETag"), lastModified: resp.Header.Get("Last-Modified"), total: resp.ContentLength}
-		flags |= os.O_TRUNC
-	default:
-		return false, fmt.Errorf("GET %s: %s", url, resp.Status)
-	}
-
-	f, err := os.OpenFile(tmp, flags, 0o640) //nolint:gosec // path built from configuration
-	if err != nil {
-		return false, err
-	}
-	_, err = io.Copy(f, &stallReader{r: resp.Body, timeout: stallTimeout, cancel: resp.Body.Close})
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	fi, serr := os.Stat(tmp)
-	switch {
-	case err == nil && serr != nil:
-		err = serr
-	case err == nil && part.total >= 0 && fi.Size() != part.total:
-		err = fmt.Errorf("GET %s: got %d of %d bytes", url, fi.Size(), part.total)
-	}
-	if err != nil {
-		if part.etag == "" {
-			_ = os.Remove(tmp) // cannot be resumed safely
-		}
-		return false, err
-	}
-	if lm, perr := http.ParseTime(part.lastModified); perr == nil {
-		_ = os.Chtimes(tmp, lm, lm)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return false, err
-	}
-	s.Log.Info("snapshot downloaded", "collector", collector, "bytes", fi.Size())
-	*part = partial{}
-	return true, nil
-}
-
-// stallTimeout aborts a download that receives nothing for this long. A total
-// time limit would not work: a 435 MB file can legitimately take over 20 minutes.
-const stallTimeout = 2 * time.Minute
-
-// stallReader closes the underlying body (failing the pending Read) when no data
-// arrives within timeout.
-type stallReader struct {
-	r       io.Reader
-	timeout time.Duration
-	cancel  func() error
-}
-
-func (s *stallReader) Read(p []byte) (int, error) {
-	t := time.AfterFunc(s.timeout, func() { _ = s.cancel() })
-	n, err := s.r.Read(p)
-	if !t.Stop() && err != nil {
-		err = fmt.Errorf("no data for %s: %w", s.timeout, err)
-	}
-	return n, err
 }
 
 // built is the result of building partition states from snapshot files.
@@ -224,13 +131,17 @@ func buildPartitions(ctx context.Context, files []SnapshotFile, owned []int32, p
 		return built{}, err
 	}
 
-	// Full-table peers see at least fullRatio of the most complete peer's routes.
-	var most [2]int
+	// Full-table peers see at least fullRatio of a reference table: the
+	// referenceRank-th largest, not the largest — one peer exporting far more than
+	// the Internet's table (in February 2008 one sent 488,957 IPv4 prefixes, twice
+	// everyone else's ~250,000) would otherwise leave a single "full-table" peer.
+	var sizes [2][]int
 	for _, fc := range counted {
 		for _, c := range fc.counts {
-			most[0], most[1] = max(most[0], c[0]), max(most[1], c[1])
+			sizes[0], sizes[1] = append(sizes[0], c[0]), append(sizes[1], c[1])
 		}
 	}
+	most := [2]int{referenceTable(sizes[0]), referenceTable(sizes[1])}
 	var (
 		keys         []peerKey
 		full4, full6 []bool
@@ -285,8 +196,8 @@ func buildPartitions(ctx context.Context, files []SnapshotFile, owned []int32, p
 					}
 					coverMu.Lock()
 					e, ok := covering.Get(rib.Prefix)
-					if !ok {
-						e.origin = origin
+					if !ok || origin < e.origin {
+						e.origin = origin // the lowest, whichever file is read first
 					}
 					e.peers = min(e.peers+uint32(full), 1<<16) //nolint:gosec // bounded count
 					covering.Insert(rib.Prefix, e)
@@ -317,13 +228,15 @@ func buildPartitions(ctx context.Context, files []SnapshotFile, owned []int32, p
 	return out, nil
 }
 
+// firstOrigin returns the lowest origin AS of the prefix's routes, or 0.
 func firstOrigin(rib mrt.RIB) uint32 {
+	var lowest uint32
 	for _, r := range rib.Routes {
-		if r.OriginASN != 0 {
-			return r.OriginASN
+		if r.OriginASN != 0 && (lowest == 0 || r.OriginASN < lowest) {
+			lowest = r.OriginASN
 		}
 	}
-	return 0
+	return lowest
 }
 
 func family(rib mrt.RIB) int {
@@ -362,4 +275,19 @@ func readSnapshot(ctx context.Context, path string, onPeers func(*mrt.Snapshot),
 		onRIB(rib)
 	}
 	return nil
+}
+
+// referenceRank is which largest peer table full-table peers are compared with.
+const referenceRank = 10
+
+// referenceTable returns the referenceRank-th largest table size (the smallest if
+// there are fewer peers).
+func referenceTable(sizes []int) int {
+	if len(sizes) == 0 {
+		return 0
+	}
+	s := slices.Clone(sizes)
+	slices.Sort(s)
+	slices.Reverse(s)
+	return s[min(referenceRank, len(s))-1]
 }

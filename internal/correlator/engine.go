@@ -81,7 +81,13 @@ type Engine struct {
 	lookups  Lookups
 	networks map[uint32]*networkState
 	ended    map[string]time.Time // recently ended anomaly IDs → end time
-	wm       time.Time
+	// Event-time watermarks per Kafka partition: incidents close based on how far
+	// their own partition has progressed. A single watermark across partitions
+	// would depend on how far ahead other partitions happen to be read — which
+	// varies between runs, especially in a fast replay.
+	owner func(asn uint32) int32 // partition of a network; nil: one partition
+	wms   map[int32]time.Time
+	wm    time.Time // the latest of all, for forgetting old IDs
 
 	dirtyAnomalies map[string]*anomaly
 	dirtyIncidents map[string]*incident
@@ -97,7 +103,7 @@ type EngineStats struct {
 // NewEngine returns an empty engine.
 func NewEngine(rules Rules, lookups Lookups) *Engine {
 	return &Engine{
-		rules: rules, lookups: lookups, networks: map[uint32]*networkState{}, ended: map[string]time.Time{},
+		rules: rules, lookups: lookups, networks: map[uint32]*networkState{}, ended: map[string]time.Time{}, wms: map[int32]time.Time{},
 		dirtyAnomalies: map[string]*anomaly{}, dirtyIncidents: map[string]*incident{},
 	}
 }
@@ -115,9 +121,12 @@ func (e *Engine) network(asn uint32) *networkState {
 func (e *Engine) Apply(r *routingv1.Anomaly) {
 	started := r.GetPhase() == routingv1.AnomalyPhase_ANOMALY_PHASE_STARTED
 	observed := r.GetObservedAt().AsTime()
-	if observed.After(e.wm) {
-		e.wm = observed
-	}
+	p := e.partition(r.GetOriginAsn())
+	e.advanceTo(p, observed)
+	// Incidents that became quiet by this anomaly's time close first, so whether a
+	// prefix failing again rejoins an incident never depends on where a batch of
+	// Kafka records happened to end.
+	e.closeQuiet(p)
 	n := e.network(r.GetOriginAsn())
 	if !started {
 		e.end(n, r.GetAnomalyId(), observed, resolutionName(r.GetResolution()))
@@ -199,7 +208,7 @@ func (e *Engine) visibilityStarted(n *networkState, a *anomaly) {
 	if !e.qualifies(len(open), size) {
 		return
 	}
-	inc := e.newIncident(kindVisibility, a.asn, 0, open)
+	inc := e.newIncident(kindVisibility, a.asn, 0, a, open)
 	inc.networkPrefixes = size
 	n.vis = inc
 }
@@ -224,16 +233,16 @@ func (e *Engine) hijackStarted(n *networkState, a *anomaly) {
 		e.attach(inc, a)
 		return
 	}
-	n.hijacks[a.newOrigin] = e.newIncident(kindHijack, a.asn, a.newOrigin, []*anomaly{a})
+	n.hijacks[a.newOrigin] = e.newIncident(kindHijack, a.asn, a.newOrigin, a, []*anomaly{a})
 }
 
-func (e *Engine) newIncident(kind string, asn, newOrigin uint32, anomalies []*anomaly) *incident {
-	start := anomalies[0].startedAt
-	for _, x := range anomalies {
-		if x.startedAt.Before(start) {
-			start = x.startedAt
-		}
-	}
+// newIncident opens an incident that starts when trigger began — the moment the
+// network-level rule first held. Earlier anomalies of the network that were still
+// open (too few on their own) belong to it with their own start times; dating the
+// incident from them would be misleading: in the Egypt 2011 replay, 16 of Telecom
+// Egypt's 826 prefixes had been missing since 16:58, five hours before the shutdown.
+func (e *Engine) newIncident(kind string, asn, newOrigin uint32, trigger *anomaly, anomalies []*anomaly) *incident {
+	start := trigger.startedAt
 	inc := &incident{
 		id: incidentID(kind, asn, newOrigin, start), kind: kind, asn: asn, newOrigin: newOrigin,
 		startedAt: start, open: true,
@@ -296,16 +305,7 @@ func (e *Engine) incidentOf(n *networkState, a *anomaly) *incident {
 // current watermark and forgets old ended anomaly IDs.
 func (e *Engine) Advance() {
 	for _, n := range e.networks {
-		if inc := n.vis; inc != nil && e.quiet(inc) {
-			e.close(inc)
-			n.vis = nil
-		}
-		for origin, inc := range n.hijacks {
-			if e.quiet(inc) {
-				e.close(inc)
-				delete(n.hijacks, origin)
-			}
-		}
+		e.closeQuietNetwork(n)
 	}
 	for id, at := range e.ended {
 		if e.wm.Sub(at) > dedupWindow {
@@ -314,8 +314,30 @@ func (e *Engine) Advance() {
 	}
 }
 
+// closeQuiet closes the quiet incidents of partition p's networks.
+func (e *Engine) closeQuiet(p int32) {
+	for asn, n := range e.networks {
+		if e.partition(asn) == p {
+			e.closeQuietNetwork(n)
+		}
+	}
+}
+
+func (e *Engine) closeQuietNetwork(n *networkState) {
+	if inc := n.vis; inc != nil && e.quiet(inc) {
+		e.close(inc)
+		n.vis = nil
+	}
+	for origin, inc := range n.hijacks {
+		if e.quiet(inc) {
+			e.close(inc)
+			delete(n.hijacks, origin)
+		}
+	}
+}
+
 func (e *Engine) quiet(inc *incident) bool {
-	return inc.current == 0 && !inc.quietSince.IsZero() && e.wm.Sub(inc.quietSince) >= e.rules.QuietPeriod
+	return inc.current == 0 && !inc.quietSince.IsZero() && e.wms[e.partition(inc.asn)].Sub(inc.quietSince) >= e.rules.QuietPeriod
 }
 
 func (e *Engine) close(inc *incident) {
@@ -365,8 +387,24 @@ func incidentID(kind string, asn, newOrigin uint32, start time.Time) string {
 	return hex.EncodeToString(h[:16])
 }
 
-// restore installs state loaded from the store.
-func (e *Engine) restore(l State) {
+func (e *Engine) partition(asn uint32) int32 {
+	if e.owner == nil {
+		return 0
+	}
+	return e.owner(asn)
+}
+
+func (e *Engine) advanceTo(p int32, t time.Time) {
+	if t.After(e.wms[p]) {
+		e.wms[p] = t
+	}
+	if t.After(e.wm) {
+		e.wm = t
+	}
+}
+
+// restore installs state loaded from the store for partition p.
+func (e *Engine) restore(p int32, l State) {
 	for _, inc := range l.incidents {
 		if inc.evidenceHash == "" {
 			e.dirtyIncidents[inc.id] = inc // opened before evidence existed: write it now
@@ -388,10 +426,8 @@ func (e *Engine) restore(l State) {
 	}
 	for id, at := range l.ended {
 		e.ended[id] = at
-		if at.After(e.wm) {
-			e.wm = at
-		}
 	}
+	e.advanceTo(p, l.latest)
 }
 
 func resolutionName(r routingv1.Resolution) string {

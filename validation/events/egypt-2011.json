@@ -1,0 +1,18 @@
+{
+  "name": "egypt-2011",
+  "description": "Egypt's Internet shutdown on 27 January 2011: nearly all Egyptian networks withdrew their routes within minutes, from about 22:12 UTC.",
+  "sources": [
+    "A. Dainotti et al., \"Analysis of Country-wide Internet Outages Caused by Censorship\", ACM Internet Measurement Conference 2011",
+    "RIPE NCC RIS archive, rrc00-rrc16, 27-28 January 2011"
+  ],
+  "expect": [
+    {"title": "Country incident for Egypt", "kind": "country_visibility_loss", "country": "EG",
+     "reference_time": "2011-01-27T22:12:00Z", "max_delay": "40m", "min_networks": 3},
+    {"title": "Telecom Egypt (AS8452) loses visibility", "kind": "visibility_loss", "asn": 8452,
+     "reference_time": "2011-01-27T22:12:00Z", "max_delay": "40m", "min_prefixes": 3},
+    {"title": "Link Egypt (AS24863) loses visibility", "kind": "visibility_loss", "asn": 24863,
+     "reference_time": "2011-01-27T22:12:00Z", "max_delay": "40m", "min_prefixes": 3},
+    {"title": "Etisalat Misr (AS36992) loses visibility", "kind": "visibility_loss", "asn": 36992,
+     "reference_time": "2011-01-27T22:12:00Z", "max_delay": "40m", "min_prefixes": 3}
+  ]
+}

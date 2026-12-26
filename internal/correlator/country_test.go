@@ -3,12 +3,13 @@ package correlator
 import (
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
-var countryRules = Rules{Share: 0.5, MinPrefixes: 3, LargePrefixes: 50, LargeShare: 0.1, QuietPeriod: 15 * time.Minute,
+var countryRules = Rules{Share: 0.5, MinPrefixes: 3, LargePrefixes: 30, LargeShare: 0.1, QuietPeriod: 15 * time.Minute,
 	CountryMinNetworks: 3, CountryWindow: 30 * time.Minute, CountryShare: 0.1}
 
 // chad mirrors 22 Dec 2026: eight networks registered in Chad lost visibility in
@@ -30,7 +31,7 @@ func TestCountryIncidentOpensForChadLikeEvent(t *testing.T) {
 		t.Fatalf("want one country incident, got opened=%d changed=%d", len(opened), len(changed))
 	}
 	ci := opened[0]
-	if ci.country != "TD" || len(ci.members) != 8 || ci.affected != 54 || ci.peak != 54 || !ci.startedAt.Equal(t0) || !ci.open {
+	if ci.country != "TD" || len(ci.members) != 8 || ci.affected != 54 || ci.current != 54 || !ci.startedAt.Equal(t0) || !ci.open {
 		t.Fatalf("unexpected country incident %+v", ci)
 	}
 	byID := map[string]netIncident{}
@@ -82,8 +83,8 @@ func TestCountryIncidentGrowsAndCloses(t *testing.T) {
 	// Another Chadian network fails ten minutes later and joins.
 	late := netIncident{id: "td-late", asn: 327999, country: "TD", open: true, startedAt: t0.Add(10 * time.Minute), peak: 5, current: 5}
 	nets = append(nets, late)
-	if _, o, _ := decideCountries(nets, open, map[string]int{"TD": 70}, countryRules); len(o) != 0 || len(ci.members) != 9 || ci.peak != 59 {
-		t.Fatalf("late network did not join: members %d peak %d", len(ci.members), ci.peak)
+	if _, o, _ := decideCountries(nets, open, map[string]int{"TD": 70}, countryRules); len(o) != 0 || len(ci.members) != 9 || ci.affected != 59 {
+		t.Fatalf("late network did not join: members %d affected %d", len(ci.members), ci.affected)
 	}
 
 	// All member incidents close; the last at 03:45.
@@ -135,5 +136,44 @@ func TestSummaryReportsNewNormal(t *testing.T) {
 	_, incs := e.changes()
 	if !strings.Contains(incs[0].summary, "1 prefix was still not announced after 24 hours") {
 		t.Fatalf("summary: %q", incs[0].summary)
+	}
+}
+
+func TestCountryRuleDoesNotDependOnWhenTheRollupRuns(t *testing.T) {
+	// In a fast replay the member incidents may all have closed before the rollup
+	// first sees them; the result must be the same country incident, closed.
+	nets := chad()
+	for i := range nets {
+		nets[i].open, nets[i].current, nets[i].endedAt = false, 0, t0.Add(time.Duration(30+i)*time.Minute)
+	}
+	_, opened, closed := decideCountries(nets, map[string]*countryIncident{}, map[string]int{"TD": 70}, countryRules)
+	if len(opened) != 1 || len(closed) != 1 || opened[0] != closed[0] {
+		t.Fatalf("want one country incident opened and closed in the same run, got opened=%d closed=%d", len(opened), len(closed))
+	}
+	ci := opened[0]
+	live, _, _ := decideCountries(chad(), map[string]*countryIncident{}, map[string]int{"TD": 70}, countryRules)
+	if ci.id != live[0].id || len(ci.members) != 8 || !ci.endedAt.Equal(t0.Add(37*time.Minute)) {
+		t.Fatalf("replay result differs from live: id %s vs %s, members %d, ended %v", ci.id, live[0].id, len(ci.members), ci.endedAt)
+	}
+
+	// Incidents already in a country incident never form a second one.
+	for i := range nets {
+		nets[i].member = true
+	}
+	if _, o, _ := decideCountries(nets, map[string]*countryIncident{}, map[string]int{"TD": 70}, countryRules); len(o) != 0 {
+		t.Fatal("members of an existing country incident formed another one")
+	}
+
+	// A network failing after every member ended does not join.
+	_, opened, _ = decideCountries(append(chad(), netIncident{}), map[string]*countryIncident{}, map[string]int{"TD": 70}, countryRules)
+	open := map[string]*countryIncident{"TD": opened[0]}
+	late := netIncident{id: "td-after", asn: 327998, country: "TD", open: true, startedAt: t0.Add(2 * time.Hour), peak: 5, current: 5}
+	ended := chad()
+	for i := range ended {
+		ended[i].open, ended[i].endedAt, ended[i].member = false, t0.Add(time.Hour), true
+	}
+	decideCountries(append(ended, late), open, map[string]int{"TD": 70}, countryRules)
+	if slices.Contains(opened[0].members, "td-after") {
+		t.Fatal("a network failing after the country incident ended joined it")
 	}
 }

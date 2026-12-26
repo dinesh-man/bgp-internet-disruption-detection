@@ -313,7 +313,6 @@ func (s *Service) build(ctx context.Context, parts []int32) (map[int32]*partitio
 	}
 	s.metrics.BuildSeconds.Observe(time.Since(started).Seconds())
 	s.metrics.SnapshotTime.Set(float64(b.snapshotTime.Unix()))
-	s.metrics.Peers.Set(float64(b.peers))
 	s.log.Info("state built from snapshot", "partitions", parts, "snapshot_time", b.snapshotTime,
 		"full_table_peers", b.peers, "duration", time.Since(started).Round(time.Second).String())
 	return b.states, nil
@@ -573,15 +572,13 @@ func (s *Service) HandlePartition(ctx context.Context, msgs []kafka.Message) err
 		return nil // still loading; the partition resumes at the right offset afterwards
 	}
 	r := s.rules()
-	var last kafka.Message
 	for _, m := range msgs {
 		if m.Offset < st.offset {
 			continue
 		}
 		s.apply(ctx, st, m, r)
-		st.offset, last = m.Offset+1, m
+		st.offset = m.Offset + 1
 	}
-	st.advance(st.watermark, r, func(tr transition) { s.publish(ctx, st, tr, last, r) })
 	return nil
 }
 
@@ -613,6 +610,10 @@ func (s *Service) apply(ctx context.Context, st *partitionState, m kafka.Message
 	}
 	peer := peerKey{Collector: collectorName(ev.GetCollector()), Addr: addr}
 	t := ev.GetEventTime().AsTime().UnixNano()
+	emit := func(tr transition) { s.publish(ctx, st, tr, m, r) }
+	// First let every hold that ended before this event take effect, at the moment
+	// it ended, then apply the event.
+	st.advance(t, r, emit)
 
 	if ps := ev.GetPeerState(); ps != nil {
 		if ps.GetState() == routingv1.PeerState_PEER_STATE_DOWN {
@@ -622,6 +623,7 @@ func (s *Service) apply(ctx context.Context, st *partitionState, m kafka.Message
 			st.peerUp(peer)
 			s.metrics.Events.WithLabelValues("peer_up").Inc()
 		}
+		st.reevaluate(t, r, emit) // the session change alters many prefixes' peer counts
 		return
 	}
 	rc := ev.GetRoute()
@@ -774,13 +776,14 @@ func (s *Service) stillOwned(parts []int32) []int32 {
 func (s *Service) updateGauges() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var loading, warming, exact, prefixes, open int
+	var loading, warming, exact, prefixes, open, peers int
 	var oldest int64
 	for _, o := range s.owned {
 		o.mu.Lock()
 		if st := o.state; st == nil {
 			loading++
 		} else {
+			peers = max(peers, len(st.peers.keys)) // the same peer table in every partition
 			if st.warming {
 				warming++
 			} else {
@@ -798,6 +801,7 @@ func (s *Service) updateGauges() {
 	s.metrics.Partitions.WithLabelValues("warming_up").Set(float64(warming))
 	s.metrics.Partitions.WithLabelValues("exact").Set(float64(exact))
 	s.metrics.Prefixes.Set(float64(prefixes))
+	s.metrics.Peers.Set(float64(peers))
 	s.metrics.OpenAnomalies.Set(float64(open))
 	if oldest > 0 {
 		s.metrics.EventLag.Set(time.Since(time.Unix(0, oldest)).Seconds())

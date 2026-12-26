@@ -69,7 +69,7 @@ func TestStoreRoundTrip(t *testing.T) {
 		t.Fatalf("loaded state: incidents %d open %d ended %d", len(st.incidents), len(st.open), len(st.ended))
 	}
 	r := NewEngine(testRules, lookups)
-	r.restore(st)
+	r.restore(0, st)
 	r.Apply(visibility(64500, 1, true, t0.Add(2*time.Minute))) // replayed: ignored
 	r.Apply(visibility(64500, 4, true, t0.Add(3*time.Minute)))
 	if inc := r.networks[64500].vis; inc == nil || inc.current != 3 {

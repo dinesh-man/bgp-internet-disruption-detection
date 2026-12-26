@@ -51,8 +51,16 @@ In Kubernetes the same rules apply through the pod security context: `runAsNonRo
 | Routinator container | Runs as the image's non-root user with a read-only filesystem, all capabilities dropped and `no-new-privileges`; writable only on its cache volume and `/tmp`; serves HTTP inside the compose network only (no published port) |
 | Validator unavailable | The detector never blocks on RPKI: until validated data is available, origins are reported as RPKI `UNKNOWN`; a failed refresh keeps the previous data |
 | MongoDB container | Runs as the image's non-root `mongodb` user with a read-only filesystem (data on a volume, `/tmp` in memory), all capabilities dropped and `no-new-privileges`; authentication on; image pinned by digest |
-| MongoDB users | The root login is used only by the idempotent `mongo-init` setup job; the correlator has its own user with `readWrite` on the `evidence` database only; connection errors omit the URI |
+| MongoDB users | The root login is used only by the idempotent `mongo-init` setup job; the correlator has its own user with `readWrite` on the evidence databases only (`evidence`, `evidence_replay`, and `evidence_test` locally); connection errors omit the URI |
 | Evidence integrity | Documents are validated by a JSON schema, and each carries a SHA-256 content hash that is also stored with the incident in PostgreSQL, so tampering or drift between the two stores is detectable |
+
+### Historical replays
+
+| Control | Implementation |
+|---|---|
+| Live data isolation | Replays use their own topics (`replay.*`), consumer groups, PostgreSQL database (`bgp_replay`) and MongoDB database (`evidence_replay`). With `REPLAY=true` every service refuses to start unless each of those names is a replay one; for connection URLs only the database name counts, and the error never echoes the URL (it may hold a password) |
+| Archive downloads | Only from the RIPE RIS archive over HTTPS; files are downloaded completely (resumable, stall timeout) before parsing; the MRT update parser is fuzz-tested |
+| Resource limits | The replay job pauses while the replay normalizer is behind, and replay topics have size caps, so a replay cannot fill the broker's disk |
 
 ### Supply chain
 
