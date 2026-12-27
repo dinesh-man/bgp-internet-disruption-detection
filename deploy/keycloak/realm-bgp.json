@@ -1,0 +1,387 @@
+{
+  "realm": "bgp",
+  "displayName": "BGP Internet Disruption Detection",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "rememberMe": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "editUsernameAllowed": false,
+  "bruteForceProtected": true,
+  "failureFactor": 10,
+  "eventsEnabled": true,
+  "eventsExpiration": 7776000,
+  "eventsListeners": [
+    "jboss-logging"
+  ],
+  "enabledEventTypes": [
+    "LOGIN",
+    "LOGIN_ERROR",
+    "LOGOUT",
+    "CLIENT_LOGIN",
+    "CLIENT_LOGIN_ERROR",
+    "CODE_TO_TOKEN",
+    "CODE_TO_TOKEN_ERROR",
+    "EXECUTE_ACTIONS",
+    "EXECUTE_ACTION_TOKEN",
+    "EXECUTE_ACTION_TOKEN_ERROR",
+    "UPDATE_CREDENTIAL",
+    "REMOVE_CREDENTIAL",
+    "CUSTOM_REQUIRED_ACTION",
+    "CUSTOM_REQUIRED_ACTION_ERROR",
+    "USER_DISABLED_BY_PERMANENT_LOCKOUT",
+    "USER_DISABLED_BY_TEMPORARY_LOCKOUT"
+  ],
+  "adminEventsEnabled": true,
+  "adminEventsDetailsEnabled": false,
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
+  "actionTokenGeneratedByAdminLifespan": 86400,
+  "internationalizationEnabled": true,
+  "supportedLocales": [
+    "en"
+  ],
+  "defaultLocale": "en",
+  "localizationTexts": {
+    "en": {
+      "requiredAction.webauthn-register-passwordless": "Register a passkey",
+      "confirmExecutionOfActions": "Set up how you sign in",
+      "proceedWithAction": "» Continue",
+      "executeActionsSubject": "Set up your passkey",
+      "executeActionsBody": "You have been given access to {2}. There are no passwords: you sign in with a passkey, such as your fingerprint, face, phone or security key.\n\nTo register your passkey, open this link:\n\n{0}\n\nThe link works once and expires within {4}.\n\nIf you did not expect this message, ignore it; nothing will change.",
+      "executeActionsBodyHtml": "<p>You have been given access to {2}. There are no passwords: you sign in with a passkey, such as your fingerprint, face, phone or security key.</p><p><a href=\"{0}\">Register your passkey</a></p><p>The link works once and expires within {4}.</p><p>If you did not expect this message, ignore it; nothing will change.</p>"
+    }
+  },
+  "smtpServer": {
+    "host": "mailpit",
+    "port": "1025",
+    "from": "no-reply@bgp.localhost",
+    "fromDisplayName": "BGP Internet Disruption Detection"
+  },
+  "webAuthnPolicyPasswordlessRpEntityName": "BGP Internet Disruption Detection",
+  "webAuthnPolicyPasswordlessSignatureAlgorithms": [
+    "ES256",
+    "RS256"
+  ],
+  "webAuthnPolicyPasswordlessUserVerificationRequirement": "required",
+  "webAuthnPolicyPasswordlessRequireResidentKey": "Yes",
+  "webAuthnPolicyPasswordlessAttestationConveyancePreference": "not specified",
+  "webAuthnPolicyPasswordlessPasskeysEnabled": true,
+  "roles": {
+    "realm": [
+      {
+        "name": "exports:create",
+        "description": "Permission: start evidence exports"
+      },
+      {
+        "name": "exports:read",
+        "description": "Permission: see and download one's own exports"
+      },
+      {
+        "name": "webhooks:manage",
+        "description": "Permission: register and remove one's own webhooks"
+      },
+      {
+        "name": "researcher",
+        "description": "Journalists and analysts: evidence exports",
+        "composite": true,
+        "composites": {
+          "realm": [
+            "exports:create",
+            "exports:read"
+          ]
+        }
+      },
+      {
+        "name": "integrator",
+        "description": "Partner systems: exports and webhooks",
+        "composite": true,
+        "composites": {
+          "realm": [
+            "exports:create",
+            "exports:read",
+            "webhooks:manage"
+          ]
+        }
+      },
+      {
+        "name": "admin",
+        "description": "Every permission",
+        "composite": true,
+        "composites": {
+          "realm": [
+            "researcher",
+            "integrator"
+          ]
+        }
+      }
+    ]
+  },
+  "clientScopes": [
+    {
+      "name": "basic",
+      "description": "The subject (sub) of every token",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "false",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "sub",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-sub-mapper",
+          "config": {
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "bgp-api-audience",
+      "description": "Tokens are issued for the API (aud: bgp-api)",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "false",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "bgp-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "exports:create",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      }
+    },
+    {
+      "name": "exports:read",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      }
+    },
+    {
+      "name": "webhooks:manage",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      }
+    }
+  ],
+  "scopeMappings": [
+    {
+      "clientScope": "exports:create",
+      "roles": [
+        "exports:create"
+      ]
+    },
+    {
+      "clientScope": "exports:read",
+      "roles": [
+        "exports:read"
+      ]
+    },
+    {
+      "clientScope": "webhooks:manage",
+      "roles": [
+        "webhooks:manage"
+      ]
+    }
+  ],
+  "defaultDefaultClientScopes": [
+    "basic",
+    "bgp-api-audience"
+  ],
+  "clients": [
+    {
+      "clientId": "bgp-scripts",
+      "name": "Scripts and partner systems (integrator)",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-jwt",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "fullScopeAllowed": false,
+      "attributes": {
+        "jwt.credential.certificate": "${BGP_SCRIPTS_CERT}",
+        "use.jwks.url": "false",
+        "token.endpoint.auth.signing.alg": "RS256"
+      },
+      "defaultClientScopes": [
+        "basic",
+        "bgp-api-audience",
+        "exports:create",
+        "exports:read",
+        "webhooks:manage"
+      ],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "bgp-research-scripts",
+      "name": "Research scripts (researcher: exports only)",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-jwt",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "fullScopeAllowed": false,
+      "attributes": {
+        "jwt.credential.certificate": "${BGP_SCRIPTS_CERT}",
+        "use.jwks.url": "false",
+        "token.endpoint.auth.signing.alg": "RS256"
+      },
+      "defaultClientScopes": [
+        "basic",
+        "bgp-api-audience",
+        "exports:create",
+        "exports:read",
+        "webhooks:manage"
+      ],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "bgp-ui",
+      "name": "Browser applications (Swagger UI, future user interface)",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "redirectUris": [
+        "http://localhost:8000/docs/*",
+        "http://localhost:5173/*"
+      ],
+      "webOrigins": [
+        "http://localhost:8000",
+        "http://localhost:5173"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:8000/docs/*"
+      },
+      "defaultClientScopes": [
+        "basic",
+        "bgp-api-audience",
+        "exports:create",
+        "exports:read",
+        "webhooks:manage"
+      ],
+      "optionalClientScopes": []
+    }
+  ],
+  "users": [
+    {
+      "username": "service-account-bgp-scripts",
+      "enabled": true,
+      "serviceAccountClientId": "bgp-scripts",
+      "realmRoles": [
+        "integrator"
+      ]
+    },
+    {
+      "username": "service-account-bgp-research-scripts",
+      "enabled": true,
+      "serviceAccountClientId": "bgp-research-scripts",
+      "realmRoles": [
+        "researcher"
+      ]
+    },
+    {
+      "username": "researcher",
+      "email": "researcher@example.org",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": [
+        "researcher"
+      ],
+      "requiredActions": [
+        "webauthn-register-passwordless"
+      ]
+    }
+  ],
+  "browserFlow": "passkey browser",
+  "authenticationFlows": [
+    {
+      "alias": "passkey browser",
+      "description": "Sign in with a passkey; there are no passwords",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "auth-cookie",
+          "requirement": "ALTERNATIVE",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "authenticatorFlow": false
+        },
+        {
+          "flowAlias": "passkey forms",
+          "requirement": "ALTERNATIVE",
+          "priority": 20,
+          "userSetupAllowed": false,
+          "authenticatorFlow": true
+        }
+      ]
+    },
+    {
+      "alias": "passkey forms",
+      "description": "Username, then passkey",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "auth-username-form",
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "authenticatorFlow": false
+        },
+        {
+          "authenticator": "webauthn-authenticator-passwordless",
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false,
+          "authenticatorFlow": false
+        }
+      ]
+    }
+  ],
+  "requiredActions": [
+    {
+      "alias": "webauthn-register-passwordless",
+      "name": "Register a passkey",
+      "providerId": "webauthn-register-passwordless",
+      "enabled": true,
+      "defaultAction": false,
+      "priority": 10
+    }
+  ]
+}

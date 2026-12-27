@@ -17,10 +17,6 @@ info:
     `304 Not Modified` when nothing changed.
 
     **Errors** follow RFC 9457 (`application/problem+json`).
-
-    This contract is written in modules (`incidents/`, `evidence/`, `statistics/`) with
-    shared parts in `shared/`; the Go server code and the TypeScript types for user interfaces are
-    generated from it.
   license:
     name: Apache-2.0
     url: https://www.apache.org/licenses/LICENSE-2.0
@@ -34,6 +30,8 @@ tags:
     description: The evidence behind each incident, and its verification.
   - name: Statistics
     description: Aggregated views for dashboards.
+  - name: Exports
+    description: Downloadable evidence bundles, built asynchronously. Requires a token.
 
 # Each module keeps its operations, parameters and schemas in its own folder;
 # rarely changing common parts live in shared/. `make api-generate` bundles
@@ -49,3 +47,14 @@ paths:
     $ref: "evidence/paths.yaml#/verification"
   /v1/statistics/countries:
     $ref: "statistics/paths.yaml#/countries"
+  /v1/exports:
+    $ref: "exports/paths.yaml#/exports"
+  /v1/exports/{exportId}:
+    $ref: "exports/paths.yaml#/export"
+  /v1/exports/{exportId}/download:
+    $ref: "exports/paths.yaml#/download"
+
+components:
+  securitySchemes:
+    keycloak:
+      $ref: "shared/security.yaml#/keycloak"

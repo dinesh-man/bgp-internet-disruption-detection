@@ -5,7 +5,7 @@
 //
 //	global:    request ID → recover → headers (security, CORS)
 //	ServeMux:  one route match (404 and 405 as problem details)
-//	per route: telemetry → deadline → access (protected routes only) → validate → handler
+//	per route: telemetry → deadline (not on x-streaming operations) → access (protected only) → validate → handler
 package router
 
 import (
@@ -38,6 +38,7 @@ type operation struct {
 	method, path string
 	route        *routers.Route
 	policy       Policy
+	streaming    bool // x-streaming: the response may take long (downloads, event streams)
 	bound        bool
 }
 
@@ -69,8 +70,9 @@ func New(spec *openapi3.T, opts Options) (*Router, error) {
 				return nil, fmt.Errorf("operation %s requires scopes %v but no token verifier is configured (OIDC_ISSUER, OIDC_AUDIENCE)",
 					op.OperationID, policy.Scopes)
 			}
+			streaming, _ := op.Extensions["x-streaming"].(bool)
 			rt.ops[op.OperationID] = &operation{
-				method: method, path: path, policy: policy,
+				method: method, path: path, policy: policy, streaming: streaming,
 				route: &routers.Route{Spec: spec, Path: path, PathItem: item, Method: method, Operation: op},
 			}
 			rt.methods[path] = append(rt.methods[path], method)
@@ -93,9 +95,9 @@ func (rt *Router) Handle(operationID string, h http.HandlerFunc) {
 	}
 	op.bound = true
 	pattern := op.method + " " + op.path
-	mws := []middleware.Middleware{
-		middleware.Telemetry(pattern, rt.opts.Metrics, rt.opts.Log),
-		middleware.Deadline(rt.opts.RequestTimeout),
+	mws := []middleware.Middleware{middleware.Telemetry(pattern, rt.opts.Metrics, rt.opts.Log)}
+	if !op.streaming { // streaming handlers bound their own writes
+		mws = append(mws, middleware.Deadline(rt.opts.RequestTimeout))
 	}
 	if !op.policy.Public() {
 		mws = append(mws, middleware.Access(rt.opts.Verifier, op.policy.Scopes, rt.opts.Log))

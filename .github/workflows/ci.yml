@@ -116,6 +116,22 @@ jobs:
             image --quiet --scanners vuln --severity HIGH,CRITICAL --exit-code 1 \
             bgp-disruption/${{ matrix.service }}:${{ github.sha }}
 
+  # Keycloak is built from the official image with its configuration baked in;
+  # scanned like our own images, failing on HIGH/CRITICAL findings that have a fix.
+  keycloak-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build image
+        run: docker build -t bgp-disruption/keycloak:${{ github.sha }} deploy/keycloak
+
+      - name: Scan image (fail on fixable HIGH/CRITICAL)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.77.0 \
+            image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+            bgp-disruption/keycloak:${{ github.sha }}
+
   compose:
     runs-on: ubuntu-latest
     steps:

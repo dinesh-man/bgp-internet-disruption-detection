@@ -4,4 +4,4 @@ extends:
 rules:
   operation-4xx-response: error
   no-server-example.com: off # the only server listed is the local development stack
-  security-defined: off # 7a: every operation is public; scopes are added with authentication
+  security-defined: off # reads are public by design; protected operations declare `security`

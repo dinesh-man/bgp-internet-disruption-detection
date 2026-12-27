@@ -69,6 +69,12 @@ func statusOf(kind error) int {
 		return http.StatusNotFound
 	case errors.Is(kind, ErrInvalid):
 		return http.StatusBadRequest
+	case errors.Is(kind, ErrConflict):
+		return http.StatusConflict
+	case errors.Is(kind, ErrGone):
+		return http.StatusGone
+	case errors.Is(kind, ErrLimit):
+		return http.StatusTooManyRequests
 	case errors.Is(kind, ErrUnavailable):
 		return http.StatusServiceUnavailable
 	default:

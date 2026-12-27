@@ -18,10 +18,6 @@ info:
     `304 Not Modified` when nothing changed.
 
     **Errors** follow RFC 9457 (`application/problem+json`).
-
-    This contract is written in modules (`incidents/`, `evidence/`, `statistics/`) with
-    shared parts in `shared/`; the Go server code and the TypeScript types for user interfaces are
-    generated from it.
   license:
     name: Apache-2.0
     url: https://www.apache.org/licenses/LICENSE-2.0
@@ -35,6 +31,8 @@ tags:
     description: The evidence behind each incident, and its verification.
   - name: Statistics
     description: Aggregated views for dashboards.
+  - name: Exports
+    description: Downloadable evidence bundles, built asynchronously. Requires a token.
 paths:
   /v1/incidents:
     get:
@@ -212,7 +210,205 @@ paths:
           $ref: '#/components/responses/BadRequest'
         default:
           $ref: '#/components/responses/Error'
+  /v1/exports:
+    post:
+      operationId: CreateExport
+      tags:
+        - Exports
+      summary: Start an evidence export
+      description: |
+        Starts building a downloadable bundle of incidents and their evidence documents
+        (with content hashes) for a time range and filters, and answers at once with
+        `202 Accepted`; poll the export (`Location`) until it has succeeded, then
+        download it.
+      security:
+        - keycloak:
+            - exports:create
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExportRequest'
+      responses:
+        '202':
+          description: The export was accepted (or, with a repeated `Idempotency-Key`, already exists).
+          headers:
+            Location:
+              description: The export's URL.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Export'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: The `Idempotency-Key` was used for a different request (`idempotency-conflict`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: Too many exports are queued or running for this caller (`too-many-exports`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        default:
+          $ref: '#/components/responses/Error'
+    get:
+      operationId: ListExports
+      tags:
+        - Exports
+      summary: List one's own exports, newest first
+      security:
+        - keycloak:
+            - exports:read
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: A page of exports.
+          headers:
+            Link:
+              description: RFC 8288 link to the next page, `<...>; rel="next"`, when there is one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/exports/{exportId}:
+    get:
+      operationId: GetExport
+      tags:
+        - Exports
+      summary: Get an export's status
+      security:
+        - keycloak:
+            - exports:read
+      parameters:
+        - $ref: '#/components/parameters/ExportID'
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: The export.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Export'
+        '304':
+          $ref: '#/components/responses/NotModified'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: No such export (`not-found`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/exports/{exportId}/download:
+    get:
+      operationId: DownloadExport
+      tags:
+        - Exports
+      summary: Download an export
+      description: |
+        Newline-delimited JSON, gzip-compressed: a `manifest` line (format, export,
+        request, when it was built), one `incident` line per incident with its
+        evidence document and content hash, and an `end` line with the number of
+        incidents — so a truncated download is recognisable.
+      x-streaming: true
+      security:
+        - keycloak:
+            - exports:read
+      parameters:
+        - $ref: '#/components/parameters/ExportID'
+      responses:
+        '200':
+          description: The bundle.
+          headers:
+            Content-Disposition:
+              description: '`attachment; filename="export-<id>.ndjson.gz"`.'
+              schema:
+                type: string
+          content:
+            application/gzip:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: No such export (`not-found`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: The export has not succeeded (`export-not-ready`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '410':
+          description: The export's result has expired (`export-expired`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        default:
+          $ref: '#/components/responses/Error'
 components:
+  securitySchemes:
+    keycloak:
+      type: oauth2
+      description: |
+        Bearer tokens issued by Keycloak, verified by the API (signature, issuer,
+        audience `bgp-api`, expiry). People sign in with a passkey (authorization code
+        with PKCE — Swagger UI's Authorize button); scripts and partner systems use the
+        client credentials grant with a signed key (private_key_jwt). There are no
+        passwords and no client secrets. Roles assigned in Keycloak (`researcher`,
+        `integrator`, `admin`) are bundles of the scopes below; the API checks scopes.
+        The URLs are those of the local development stack.
+      flows:
+        authorizationCode:
+          authorizationUrl: http://localhost:8180/realms/bgp/protocol/openid-connect/auth
+          tokenUrl: http://localhost:8180/realms/bgp/protocol/openid-connect/token
+          scopes:
+            exports:create: Start evidence exports
+            exports:read: See and download one's own exports
+            webhooks:manage: Register and remove one's own webhooks
   schemas:
     IncidentStatus:
       type: string
@@ -691,6 +887,117 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CountryCount'
+    ExportStatus:
+      type: string
+      description: |
+        - `queued`: waiting for a worker.
+        - `running`: being built.
+        - `succeeded`: ready to download until `expires_at`.
+        - `failed`: see `error`; start a new export.
+        - `expired`: the result was deleted after `expires_at`.
+      enum:
+        - queued
+        - running
+        - succeeded
+        - failed
+        - expired
+    ExportRequest:
+      type: object
+      description: What to export. Incidents that started within [since, until) and match every filter given.
+      required:
+        - since
+        - until
+      additionalProperties: false
+      example:
+        since: '2026-12-01T00:00:00Z'
+        until: '2026-12-28T00:00:00Z'
+        kinds:
+          - visibility_loss
+          - country_visibility_loss
+      properties:
+        since:
+          type: string
+          format: date-time
+        until:
+          type: string
+          format: date-time
+          description: At most 366 days after `since`.
+        kinds:
+          type: array
+          maxItems: 3
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/IncidentKind'
+        countries:
+          type: array
+          maxItems: 50
+          uniqueItems: true
+          items:
+            type: string
+            pattern: ^[A-Z]{2}$
+        asns:
+          type: array
+          maxItems: 100
+          uniqueItems: true
+          items:
+            type: integer
+            format: int64
+            minimum: 1
+            maximum: 4294967295
+    Export:
+      type: object
+      required:
+        - id
+        - status
+        - request
+        - created_at
+      properties:
+        id:
+          type: string
+        status:
+          $ref: '#/components/schemas/ExportStatus'
+        request:
+          $ref: '#/components/schemas/ExportRequest'
+        created_at:
+          type: string
+          format: date-time
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the result is deleted.
+        incidents:
+          type: integer
+          format: int32
+          nullable: true
+          description: Incidents in the result.
+        error:
+          type: string
+          nullable: true
+        download_url:
+          type: string
+          nullable: true
+          description: Where to download the result, once it has succeeded.
+    ExportPage:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Export'
+        next_cursor:
+          type: string
+          nullable: true
   parameters:
     Status:
       name: status
@@ -764,6 +1071,26 @@ components:
         type: string
         pattern: ^[0-9a-f]{32}$
       example: 3f1a9c2e7b4d6f8a0c1e3b5d7f9a1c3e
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: |
+        Makes retries safe: repeating a request with the same key returns the export
+        created by the first one instead of starting another. Reusing a key with a
+        different request is rejected (`idempotency-conflict`). Keys are per caller.
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 128
+        pattern: ^[A-Za-z0-9._:-]+$
+    ExportID:
+      name: exportId
+      in: path
+      required: true
+      description: Export ID.
+      schema:
+        type: string
+        pattern: ^[0-9a-f]{32}$
   responses:
     Error:
       description: Unexpected error.
@@ -784,6 +1111,28 @@ components:
             $ref: '#/components/schemas/Problem'
     NotFound:
       description: No such incident (`not-found`), or the incident has no evidence document (`no-evidence`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unauthorized:
+      description: A bearer token is required, or the token is invalid or expired (`unauthorized`).
+      headers:
+        WWW-Authenticate:
+          description: '`Bearer realm="api"`, with `error="invalid_token"` for a rejected token.'
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Forbidden:
+      description: The token lacks a scope the operation requires (`forbidden`).
+      headers:
+        WWW-Authenticate:
+          description: '`Bearer realm="api", error="insufficient_scope", scope="…"`.'
+          schema:
+            type: string
       content:
         application/problem+json:
           schema:

@@ -64,10 +64,12 @@ func Telemetry(route string, m *Metrics, log *slog.Logger) Middleware {
 	}
 }
 
-// Deadline gives the request's work a deadline.
+// Deadline gives the request's work a deadline, and the response a write
+// deadline shortly after it, so a slow client cannot hold the connection.
 func Deadline(d time.Duration) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(d + 5*time.Second))
 			ctx, cancel := context.WithTimeout(r.Context(), d)
 			defer cancel()
 			next.ServeHTTP(w, r.WithContext(ctx))

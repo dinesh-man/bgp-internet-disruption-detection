@@ -1,0 +1,23 @@
+# Shared security scheme: OAuth 2.0 bearer tokens from the identity provider
+# (Keycloak, realm "bgp"). Operations that need a token list the scopes they
+# require under `security`; operations without `security` are public.
+# Used by several modules and rarely changed; change with care (see api/README.md).
+
+keycloak:
+  type: oauth2
+  description: |
+    Bearer tokens issued by Keycloak, verified by the API (signature, issuer,
+    audience `bgp-api`, expiry). People sign in with a passkey (authorization code
+    with PKCE — Swagger UI's Authorize button); scripts and partner systems use the
+    client credentials grant with a signed key (private_key_jwt). There are no
+    passwords and no client secrets. Roles assigned in Keycloak (`researcher`,
+    `integrator`, `admin`) are bundles of the scopes below; the API checks scopes.
+    The URLs are those of the local development stack.
+  flows:
+    authorizationCode:
+      authorizationUrl: http://localhost:8180/realms/bgp/protocol/openid-connect/auth
+      tokenUrl: http://localhost:8180/realms/bgp/protocol/openid-connect/token
+      scopes:
+        exports:create: Start evidence exports
+        exports:read: See and download one's own exports
+        webhooks:manage: Register and remove one's own webhooks

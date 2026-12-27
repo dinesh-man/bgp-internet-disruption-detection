@@ -4,7 +4,7 @@
 
 [![ci](https://github.com/dinesh-man/bgp-internet-disruption-detection/actions/workflows/ci.yml/badge.svg)](https://github.com/dinesh-man/bgp-internet-disruption-detection/actions/workflows/ci.yml)
 
-**Status:** early development. The repository foundation and documentation are in place; services are being built one at a time in pipeline order (see [Roadmap](#roadmap)).
+**Status:** the detection pipeline, the API and passwordless identity are complete and run locally with one command (`make up`), validated on real historical events; deployment to Kubernetes and the remaining features are listed under [Future work](#future-work).
 
 ---
 
@@ -117,7 +117,7 @@ Solid arrows show the main data flow through Kafka; dotted arrows show lookups a
 
 Each program is built into its own container image and scales independently. Services communicate only through Kafka topics with versioned Protobuf contracts. Details: [docs/architecture.md](docs/architecture.md) · [docs/kafka-topics.md](docs/kafka-topics.md) · [docs/data-sources.md](docs/data-sources.md).
 
-**Tech stack:** Go · Apache Kafka (KRaft) · PostgreSQL · MongoDB · Protobuf (buf) · Docker · Kubernetes · Helm · KEDA · OpenTelemetry.
+**Tech stack:** Go · Apache Kafka (KRaft) · PostgreSQL · MongoDB · Protobuf (buf) · OpenAPI · Keycloak (OpenID Connect, passkeys) · Docker · GitHub Actions. *Planned:* Kubernetes · Helm · KEDA · OpenTelemetry.
 
 ## Roadmap
 
@@ -132,8 +132,15 @@ Each program is built into its own container image and scales independently. Ser
 - [x] **Step 6a** — Historical replay and validation: real past events (Egypt 2011, YouTube 2008, Facebook 2021) replayed through an isolated copy of the pipeline and checked for detection and reproducibility (`make replay EVENT=…`, [results](docs/validation.md))
 - [x] **Step 6b** — Detection regression tests on excerpts of real events in CI; the detector fills the gap before Kafka's oldest record from RIPE's 5-minute update files, so it is exact from its first start — *pipeline complete*
 - [x] **Step 7a** — Public read API: contract-first OpenAPI with generated Go server and TypeScript types, Swagger UI, cursor pagination, conditional requests, evidence verification ([api.md](docs/api.md))
-- [ ] **Step 7b** — Keycloak (JWT, per-endpoint scopes), transactional outbox, live SSE stream, webhook notifier, asynchronous evidence exports
-- [ ] **Step 8** — Kubernetes deployment: Helm, KEDA autoscaling on consumer lag, observability
+- [x] **Step 7b** — Passwordless identity with Keycloak (passkeys for people, signed keys for scripts; no passwords, no client secrets), per-endpoint scopes, asynchronous evidence exports
+
+### Future work
+
+- **Live updates:** a transactional outbox in the correlator publishing incident changes to `incidents.events`; a live Server-Sent Events stream for browsers, resumable from any point; a webhook notifier with HMAC-signed deliveries and SSRF protection
+- **Kubernetes deployment:** Helm, KEDA autoscaling on consumer lag, OpenTelemetry tracing, Kafka TLS and ACLs
+- **Onboarding at scale:** self-registration with approval (people sign up and register a passkey; an administrator grants a role); an admin page to invite users and assign roles
+- **Sign in with GitHub** alongside passkeys (Keycloak identity brokering), later possibly institutional logins
+- **Production identity setup:** the final login domain decided before users enrol (passkeys are bound to it), HTTPS, a mail service with SPF/DKIM, Keycloak's admin console private and its administrators on passkeys
 
 ## Repository layout
 
@@ -145,7 +152,7 @@ internal/platform/          shared plumbing (config, lifecycle, telemetry, Kafka
 proto/                      versioned Kafka message contracts
 migrations/                 PostgreSQL schema changes, one numbered sequence for the whole platform
 e2e/                        end-to-end pipeline tests
-deploy/                     Dockerfile, compose stack, Helm chart
+deploy/                     Dockerfile, compose stack, Keycloak realm
 docs/                       concepts, data sources, architecture, ADRs, measurements
 ```
 
@@ -157,7 +164,9 @@ Everything runs in containers; the only host requirements are **Docker** and **g
 
 ```bash
 make dev-up            # build and start the dev container
-make up                # build and start the stack: Kafka, PostgreSQL, topics, migrations, pipeline services
+make up                # build and start the stack: Kafka, PostgreSQL, MongoDB, Keycloak, migrations, services
+make token             # an access token for a script (signed key, no secret): curl -H "Authorization: Bearer $(make -s token)" …
+make passkey-invite    # e-mail the demo user "researcher" a passkey enrolment link (open it in Mailpit)
 make logs              # follow pipeline service logs
 make migrate           # apply pending database migrations (also runs on make up)
 make migrate-status    # show applied and pending migrations
@@ -169,7 +178,7 @@ make dev-shell         # open a shell inside the dev container
 make help              # list all targets
 ```
 
-Any Go target can be run from the host as `make dev-<target>` (for example `make dev-test`). **The API and its Swagger UI: <http://localhost:8000/docs>.** Health and metrics: ingestor at <http://localhost:8081/metrics>, normalizer at <http://localhost:8082/metrics>, detector at <http://localhost:8083/metrics>, correlator at <http://localhost:8084/metrics>, api at <http://localhost:8085/metrics> (and `/readyz` on each). Incidents are in the `incidents` schema (DBeaver: `migrator` login); their evidence is in MongoDB on `localhost:27018`, database `evidence` (local root login `root` / `mongo-root-local-only`). The detector's first start downloads the RIS snapshots (~3.4 GB) into a cache volume and takes several minutes; later restarts resume from a checkpoint. After changing a `.proto` file, run `make dev-generate` and commit the generated code. PostgreSQL is reachable from the host on `localhost:5433` (database `bgp`); local passwords are development-only defaults in [deploy/compose.yaml](deploy/compose.yaml) and can be overridden in `deploy/.env`.
+Any Go target can be run from the host as `make dev-<target>` (for example `make dev-test`). **The API and its Swagger UI: <http://localhost:8000/docs>.** Keycloak (identity, realm `bgp`): <http://localhost:8180>; Mailpit, which catches the e-mail Keycloak sends (passkey enrolment links): <http://localhost:8025>. Tokens are required for protected operations locally too: scripts use `make token`; people register a passkey from the link `make passkey-invite` sends, then sign in with Swagger UI's **Authorize** button. Health and metrics: ingestor at <http://localhost:8081/metrics>, normalizer at <http://localhost:8082/metrics>, detector at <http://localhost:8083/metrics>, correlator at <http://localhost:8084/metrics>, api at <http://localhost:8085/metrics> (and `/readyz` on each). Incidents are in the `incidents` schema (DBeaver: `migrator` login); their evidence is in MongoDB on `localhost:27018`, database `evidence` (local root login `root` / `mongo-root-local-only`). The detector's first start downloads the RIS snapshots (~3.4 GB) into a cache volume and takes several minutes; later restarts resume from a checkpoint. After changing a `.proto` file, run `make dev-generate` and commit the generated code. PostgreSQL is reachable from the host on `localhost:5433` (database `bgp`); local passwords are development-only defaults in [deploy/compose.yaml](deploy/compose.yaml) and can be overridden in `deploy/.env`.
 
 ### Live feed and disk usage
 
@@ -182,7 +191,7 @@ The ingestor streams the full RIS Live feed whenever the stack is up — typical
 With zstd compression the feed uses roughly 0.3 MB/s on disk, so the cap holds about the most recent 1.5 hours of data — plenty for building and testing the rest of the pipeline. Usage can briefly exceed the cap by up to one 64 MiB segment per partition, because Kafka deletes whole segments and checks once a minute.
 
 - No switch is needed: leave it running. To pause ingestion anyway: `docker compose -f deploy/compose.yaml stop ingestor` (it flushes and exits cleanly).
-- **Production is different by design:** retention is a topic setting, not code. In Kubernetes (Step 8) topics are defined with time-based retention (24 hours, no size cap) and broker disks are sized from the measured rate. The same ingestor image runs in both environments.
+- **Production is different by design:** retention is a topic setting, not code. In Kubernetes (future work) topics would be defined with time-based retention (24 hours, no size cap) and broker disks sized from the measured rate. The same ingestor image runs in both environments.
 
 ## Documentation
 

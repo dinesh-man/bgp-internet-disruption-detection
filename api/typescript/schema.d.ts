@@ -115,6 +115,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List one's own exports, newest first */
+        get: operations["ListExports"];
+        put?: never;
+        /**
+         * Start an evidence export
+         * @description Starts building a downloadable bundle of incidents and their evidence documents
+         *     (with content hashes) for a time range and filters, and answers at once with
+         *     `202 Accepted`; poll the export (`Location`) until it has succeeded, then
+         *     download it.
+         */
+        post: operations["CreateExport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/exports/{exportId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get an export's status */
+        get: operations["GetExport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/exports/{exportId}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download an export
+         * @description Newline-delimited JSON, gzip-compressed: a `manifest` line (format, export,
+         *     request, when it was built), one `incident` line per incident with its
+         *     evidence document and content hash, and an `end` line with the number of
+         *     incidents — so a truncated download is recognisable.
+         */
+        get: operations["DownloadExport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -386,6 +450,66 @@ export interface components {
             generated_at: string;
             countries: components["schemas"]["CountryCount"][];
         };
+        /**
+         * @description - `queued`: waiting for a worker.
+         *     - `running`: being built.
+         *     - `succeeded`: ready to download until `expires_at`.
+         *     - `failed`: see `error`; start a new export.
+         *     - `expired`: the result was deleted after `expires_at`.
+         * @enum {string}
+         */
+        ExportStatus: "queued" | "running" | "succeeded" | "failed" | "expired";
+        /**
+         * @description What to export. Incidents that started within [since, until) and match every filter given.
+         * @example {
+         *       "since": "2026-12-01T00:00:00Z",
+         *       "until": "2026-12-28T00:00:00Z",
+         *       "kinds": [
+         *         "visibility_loss",
+         *         "country_visibility_loss"
+         *       ]
+         *     }
+         */
+        ExportRequest: {
+            /** Format: date-time */
+            since: string;
+            /**
+             * Format: date-time
+             * @description At most 366 days after `since`.
+             */
+            until: string;
+            kinds?: components["schemas"]["IncidentKind"][];
+            countries?: string[];
+            asns?: number[];
+        };
+        Export: {
+            id: string;
+            status: components["schemas"]["ExportStatus"];
+            request: components["schemas"]["ExportRequest"];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            started_at?: string | null;
+            /** Format: date-time */
+            finished_at?: string | null;
+            /**
+             * Format: date-time
+             * @description When the result is deleted.
+             */
+            expires_at?: string | null;
+            /**
+             * Format: int32
+             * @description Incidents in the result.
+             */
+            incidents?: number | null;
+            error?: string | null;
+            /** @description Where to download the result, once it has succeeded. */
+            download_url?: string | null;
+        };
+        ExportPage: {
+            items: components["schemas"]["Export"][];
+            next_cursor?: string | null;
+        };
     };
     responses: {
         /** @description Unexpected error. */
@@ -423,6 +547,28 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description A bearer token is required, or the token is invalid or expired (`unauthorized`). */
+        Unauthorized: {
+            headers: {
+                /** @description `Bearer realm="api"`, with `error="invalid_token"` for a rejected token. */
+                "WWW-Authenticate"?: string;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The token lacks a scope the operation requires (`forbidden`). */
+        Forbidden: {
+            headers: {
+                /** @description `Bearer realm="api", error="insufficient_scope", scope="…"`. */
+                "WWW-Authenticate"?: string;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
     };
     parameters: {
         Status: components["schemas"]["IncidentStatus"];
@@ -446,6 +592,14 @@ export interface components {
          * @example 3f1a9c2e7b4d6f8a0c1e3b5d7f9a1c3e
          */
         IncidentID: string;
+        /**
+         * @description Makes retries safe: repeating a request with the same key returns the export
+         *     created by the first one instead of starting another. Reusing a key with a
+         *     different request is rejected (`idempotency-conflict`). Keys are per caller.
+         */
+        IdempotencyKey: string;
+        /** @description Export ID. */
+        ExportID: string;
     };
     requestBodies: never;
     headers: {
@@ -628,6 +782,189 @@ export interface operations {
             };
             304: components["responses"]["NotModified"];
             400: components["responses"]["BadRequest"];
+            default: components["responses"]["Error"];
+        };
+    };
+    ListExports: {
+        parameters: {
+            query?: {
+                /** @description `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Page size. */
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of exports. */
+            200: {
+                headers: {
+                    /** @description RFC 8288 link to the next page, `<...>; rel="next"`, when there is one. */
+                    Link?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Error"];
+        };
+    };
+    CreateExport: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Makes retries safe: repeating a request with the same key returns the export
+                 *     created by the first one instead of starting another. Reusing a key with a
+                 *     different request is rejected (`idempotency-conflict`). Keys are per caller.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExportRequest"];
+            };
+        };
+        responses: {
+            /** @description The export was accepted (or, with a repeated `Idempotency-Key`, already exists). */
+            202: {
+                headers: {
+                    /** @description The export's URL. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Export"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description The `Idempotency-Key` was used for a different request (`idempotency-conflict`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many exports are queued or running for this caller (`too-many-exports`). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    GetExport: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description An `ETag` from an earlier response; `304 Not Modified` if unchanged. */
+                "If-None-Match"?: components["parameters"]["IfNoneMatch"];
+            };
+            path: {
+                /** @description Export ID. */
+                exportId: components["parameters"]["ExportID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The export. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Export"];
+                };
+            };
+            304: components["responses"]["NotModified"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description No such export (`not-found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    DownloadExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Export ID. */
+                exportId: components["parameters"]["ExportID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The bundle. */
+            200: {
+                headers: {
+                    /** @description `attachment; filename="export-<id>.ndjson.gz"`. */
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/gzip": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description No such export (`not-found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The export has not succeeded (`export-not-ready`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The export's result has expired (`export-expired`). */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };

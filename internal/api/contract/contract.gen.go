@@ -7,6 +7,33 @@ import (
 	"time"
 )
 
+// Defines values for ExportStatus.
+const (
+	Expired   ExportStatus = "expired"
+	Failed    ExportStatus = "failed"
+	Queued    ExportStatus = "queued"
+	Running   ExportStatus = "running"
+	Succeeded ExportStatus = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the ExportStatus enum.
+func (e ExportStatus) Valid() bool {
+	switch e {
+	case Expired:
+		return true
+	case Failed:
+		return true
+	case Queued:
+		return true
+	case Running:
+		return true
+	case Succeeded:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for IncidentKind.
 const (
 	IncidentKindCountryVisibilityLoss IncidentKind = "country_visibility_loss"
@@ -230,6 +257,62 @@ type EvidenceRules struct {
 	QuietMinutes  float64 `json:"quiet_minutes"`
 	Share         float64 `json:"share"`
 }
+
+// Export defines model for Export.
+type Export struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// DownloadUrl Where to download the result, once it has succeeded.
+	DownloadUrl *string `json:"download_url"`
+	Error       *string `json:"error"`
+
+	// ExpiresAt When the result is deleted.
+	ExpiresAt  *time.Time `json:"expires_at"`
+	FinishedAt *time.Time `json:"finished_at"`
+	Id         string     `json:"id"`
+
+	// Incidents Incidents in the result.
+	Incidents *int32 `json:"incidents"`
+
+	// Request What to export. Incidents that started within [since, until) and match every filter given.
+	//
+	// Example: {"kinds":["visibility_loss","country_visibility_loss"],"since":"2026-12-01T00:00:00Z","until":"2026-12-28T00:00:00Z"}
+	Request   ExportRequest `json:"request"`
+	StartedAt *time.Time    `json:"started_at"`
+
+	// Status - `queued`: waiting for a worker.
+	// - `running`: being built.
+	// - `succeeded`: ready to download until `expires_at`.
+	// - `failed`: see `error`; start a new export.
+	// - `expired`: the result was deleted after `expires_at`.
+	Status ExportStatus `json:"status"`
+}
+
+// ExportPage defines model for ExportPage.
+type ExportPage struct {
+	Items      []Export `json:"items"`
+	NextCursor *string  `json:"next_cursor"`
+}
+
+// ExportRequest What to export. Incidents that started within [since, until) and match every filter given.
+//
+// Example: {"kinds":["visibility_loss","country_visibility_loss"],"since":"2026-12-01T00:00:00Z","until":"2026-12-28T00:00:00Z"}
+type ExportRequest struct {
+	Asns      *[]int64        `json:"asns,omitempty"`
+	Countries *[]string       `json:"countries,omitempty"`
+	Kinds     *[]IncidentKind `json:"kinds,omitempty"`
+	Since     time.Time       `json:"since"`
+
+	// Until At most 366 days after `since`.
+	Until time.Time `json:"until"`
+}
+
+// ExportStatus - `queued`: waiting for a worker.
+// - `running`: being built.
+// - `succeeded`: ready to download until `expires_at`.
+// - `failed`: see `error`; start a new export.
+// - `expired`: the result was deleted after `expires_at`.
+type ExportStatus string
 
 // IncidentDetail defines model for IncidentDetail.
 type IncidentDetail struct {
@@ -464,6 +547,12 @@ type Country = string
 // Cursor defines model for Cursor.
 type Cursor = string
 
+// ExportID defines model for ExportID.
+type ExportID = string
+
+// IdempotencyKey defines model for IdempotencyKey.
+type IdempotencyKey = string
+
 // IfNoneMatch defines model for IfNoneMatch.
 type IfNoneMatch = string
 
@@ -493,8 +582,37 @@ type BadRequest = Problem
 // Error RFC 9457 problem details.
 type Error = Problem
 
+// Forbidden RFC 9457 problem details.
+type Forbidden = Problem
+
 // NotFound RFC 9457 problem details.
 type NotFound = Problem
+
+// Unauthorized RFC 9457 problem details.
+type Unauthorized = Problem
+
+// ListExportsParams defines parameters for ListExports.
+type ListExportsParams struct {
+	// Cursor `next_cursor` of the previous page.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit Page size.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// CreateExportParams defines parameters for CreateExport.
+type CreateExportParams struct {
+	// IdempotencyKey Makes retries safe: repeating a request with the same key returns the export
+	// created by the first one instead of starting another. Reusing a key with a
+	// different request is rejected (`idempotency-conflict`). Keys are per caller.
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// GetExportParams defines parameters for GetExport.
+type GetExportParams struct {
+	// IfNoneMatch An `ETag` from an earlier response; `304 Not Modified` if unchanged.
+	IfNoneMatch *IfNoneMatch `json:"If-None-Match,omitempty"`
+}
 
 // ListIncidentsParams defines parameters for ListIncidents.
 type ListIncidentsParams struct {
@@ -546,3 +664,6 @@ type GetCountryStatisticsParams struct {
 
 // GetCountryStatisticsParamsWindow defines parameters for GetCountryStatistics.
 type GetCountryStatisticsParamsWindow string
+
+// CreateExportJSONRequestBody defines body for CreateExport for application/json ContentType.
+type CreateExportJSONRequestBody = ExportRequest

@@ -1,0 +1,102 @@
+# Exports module: schemas.
+
+ExportRequest:
+  type: object
+  description: What to export. Incidents that started within [since, until) and match every filter given.
+  required: [since, until]
+  additionalProperties: false
+  example:
+    since: "2026-12-01T00:00:00Z"
+    until: "2026-12-28T00:00:00Z"
+    kinds: [visibility_loss, country_visibility_loss]
+  properties:
+    since:
+      type: string
+      format: date-time
+    until:
+      type: string
+      format: date-time
+      description: At most 366 days after `since`.
+    kinds:
+      type: array
+      maxItems: 3
+      uniqueItems: true
+      items:
+        $ref: "../incidents/schemas.yaml#/IncidentKind"
+    countries:
+      type: array
+      maxItems: 50
+      uniqueItems: true
+      items:
+        type: string
+        pattern: "^[A-Z]{2}$"
+    asns:
+      type: array
+      maxItems: 100
+      uniqueItems: true
+      items:
+        type: integer
+        format: int64
+        minimum: 1
+        maximum: 4294967295
+
+ExportStatus:
+  type: string
+  description: |
+    - `queued`: waiting for a worker.
+    - `running`: being built.
+    - `succeeded`: ready to download until `expires_at`.
+    - `failed`: see `error`; start a new export.
+    - `expired`: the result was deleted after `expires_at`.
+  enum: [queued, running, succeeded, failed, expired]
+
+Export:
+  type: object
+  required: [id, status, request, created_at]
+  properties:
+    id:
+      type: string
+    status:
+      $ref: "#/ExportStatus"
+    request:
+      $ref: "#/ExportRequest"
+    created_at:
+      type: string
+      format: date-time
+    started_at:
+      type: string
+      format: date-time
+      nullable: true
+    finished_at:
+      type: string
+      format: date-time
+      nullable: true
+    expires_at:
+      type: string
+      format: date-time
+      nullable: true
+      description: When the result is deleted.
+    incidents:
+      type: integer
+      format: int32
+      nullable: true
+      description: Incidents in the result.
+    error:
+      type: string
+      nullable: true
+    download_url:
+      type: string
+      nullable: true
+      description: Where to download the result, once it has succeeded.
+
+ExportPage:
+  type: object
+  required: [items]
+  properties:
+    items:
+      type: array
+      items:
+        $ref: "#/Export"
+    next_cursor:
+      type: string
+      nullable: true

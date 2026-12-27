@@ -10,6 +10,9 @@ import "errors"
 var (
 	ErrNotFound    = errors.New("not found")
 	ErrInvalid     = errors.New("invalid request")
+	ErrConflict    = errors.New("conflict")
+	ErrGone        = errors.New("gone")
+	ErrLimit       = errors.New("limit reached")
 	ErrUnavailable = errors.New("temporarily unavailable")
 )
 
@@ -33,4 +36,9 @@ func NotFound(problemType, title, detail string) error {
 // Invalid returns an invalid-request error with the given problem type.
 func Invalid(problemType, title, detail string) error {
 	return &Error{Kind: ErrInvalid, Type: problemType, Title: title, Detail: detail}
+}
+
+// New returns an error of the given kind and problem type.
+func New(kind error, problemType, title, detail string) error {
+	return &Error{Kind: kind, Type: problemType, Title: title, Detail: detail}
 }

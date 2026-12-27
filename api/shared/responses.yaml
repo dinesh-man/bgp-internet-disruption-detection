@@ -20,3 +20,27 @@ Error:
     application/problem+json:
       schema:
         $ref: "schemas.yaml#/Problem"
+
+Unauthorized:
+  description: A bearer token is required, or the token is invalid or expired (`unauthorized`).
+  headers:
+    WWW-Authenticate:
+      description: '`Bearer realm="api"`, with `error="invalid_token"` for a rejected token.'
+      schema:
+        type: string
+  content:
+    application/problem+json:
+      schema:
+        $ref: "schemas.yaml#/Problem"
+
+Forbidden:
+  description: The token lacks a scope the operation requires (`forbidden`).
+  headers:
+    WWW-Authenticate:
+      description: '`Bearer realm="api", error="insufficient_scope", scope="…"`.'
+      schema:
+        type: string
+  content:
+    application/problem+json:
+      schema:
+        $ref: "schemas.yaml#/Problem"

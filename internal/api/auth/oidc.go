@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 )
@@ -20,13 +22,24 @@ type OIDC struct {
 // NewOIDC discovers the issuer's configuration. Tokens must be issued by issuer
 // (iss), for audience (aud), signed with one of the provider's keys and within
 // their validity period (exp, nbf).
-func NewOIDC(ctx context.Context, issuer, audience string) (*OIDC, error) {
+//
+// discoveryURL is where the API reaches the provider when that differs from the
+// issuer in tokens — locally, containers reach Keycloak at http://keycloak:8080
+// while tokens name the browser-facing http://localhost:8180; empty means the
+// issuer itself (as in production).
+func NewOIDC(ctx context.Context, issuer, discoveryURL, audience string) (*OIDC, error) {
 	if issuer == "" || audience == "" {
 		return nil, errors.New("OIDC issuer and audience are required")
 	}
-	provider, err := oidc.NewProvider(ctx, issuer)
+	ctx = oidc.ClientContext(ctx, &http.Client{Timeout: 10 * time.Second}) // also used to fetch signing keys later
+	if discoveryURL == "" || discoveryURL == issuer {
+		discoveryURL = issuer
+	} else {
+		ctx = oidc.InsecureIssuerURLContext(ctx, issuer) // the discovery document names the issuer; check it against that
+	}
+	provider, err := oidc.NewProvider(ctx, discoveryURL)
 	if err != nil {
-		return nil, fmt.Errorf("OIDC discovery for %s: %w", issuer, err)
+		return nil, fmt.Errorf("OIDC discovery at %s: %w", discoveryURL, err)
 	}
 	return &OIDC{verifier: provider.Verifier(&oidc.Config{ClientID: audience})}, nil
 }

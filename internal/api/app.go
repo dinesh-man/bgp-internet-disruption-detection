@@ -3,7 +3,8 @@
 // bound by the router to the contract's operations.
 //
 //	internal/api/
-//	├── incidents/, evidence/, statistics/   one package per resource: handler, service, repository, model
+//	├── incidents/, evidence/, statistics/,  one package per resource: handler, service, repository, model
+//	│   exports/                             (exports also has the worker that builds them)
 //	├── shared/                              errors, problem details, JSON/ETag, query parsing, pagination
 //	├── router/, middleware/, auth/          routing, per-route chains, token verification
 //	├── contract/                            generated DTO types
@@ -16,6 +17,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -23,6 +25,7 @@ import (
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/api/auth"
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/api/docs"
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/api/evidence"
+	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/api/exports"
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/api/incidents"
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/api/middleware"
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/api/router"
@@ -35,13 +38,14 @@ type Repositories struct {
 	Incidents  incidents.Repository
 	Evidence   evidence.Repository
 	Statistics statistics.Repository
+	Exports    exports.Repository
 }
 
 // Deps are what the API is built from.
 type Deps struct {
 	Config       Config
 	Repositories Repositories
-	Verifier     auth.Verifier // nil while no operation is protected
+	Verifier     auth.Verifier // required: the contract protects operations
 	Registry     prometheus.Registerer
 	Log          *slog.Logger
 }
@@ -49,7 +53,8 @@ type Deps struct {
 // New builds the API's HTTP handler. It fails if the handlers and the contract
 // disagree, or the contract protects an operation and no verifier is configured.
 func New(d Deps) (http.Handler, error) {
-	if d.Repositories.Incidents == nil || d.Repositories.Evidence == nil || d.Repositories.Statistics == nil {
+	r := d.Repositories
+	if r.Incidents == nil || r.Evidence == nil || r.Statistics == nil || r.Exports == nil {
 		return nil, errors.New("api: every repository is required")
 	}
 	spec, err := specfile.Load()
@@ -79,9 +84,16 @@ func New(d Deps) (http.Handler, error) {
 	st := statistics.NewHandler(statistics.NewService(d.Repositories.Statistics, d.Config.StatsTTL, d.Config.RequestTimeout, m.statsCache), d.Log)
 	rt.Handle("GetCountryStatistics", st.GetCountryStatistics)
 
+	ex := exports.NewHandler(exports.NewService(d.Repositories.Exports,
+		exports.Limits{MaxRange: d.Config.ExportMaxRange, MaxPending: d.Config.ExportMaxPending}), d.Config.PublicBaseURL, d.Log)
+	rt.Handle("CreateExport", ex.CreateExport)
+	rt.Handle("ListExports", ex.ListExports)
+	rt.Handle("GetExport", ex.GetExport)
+	rt.Handle("DownloadExport", ex.DownloadExport)
+
 	rt.HandleRaw("GET /openapi.yaml", raw("application/yaml", specfile.Spec))
 	rt.HandleRaw("GET /openapi.json", raw("application/json", specJSON))
-	rt.HandleRaw("GET /docs/", http.StripPrefix("/docs/", docs.Handler()))
+	rt.HandleRaw("GET /docs/", http.StripPrefix("/docs/", docs.Handler(origin(d.Config.OIDCIssuer)...)))
 	rt.HandleRaw("GET /docs", http.RedirectHandler("/docs/", http.StatusMovedPermanently))
 	rt.HandleRaw("GET /{$}", http.RedirectHandler("/docs/", http.StatusFound))
 
@@ -90,6 +102,15 @@ func New(d Deps) (http.Handler, error) {
 		return nil, fmt.Errorf("api: the handlers and the contract disagree:\n%w", err)
 	}
 	return h, nil
+}
+
+// origin returns the scheme and host of a URL, if it has them.
+func origin(raw string) []string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return nil
+	}
+	return []string{u.Scheme + "://" + u.Host}
 }
 
 // raw serves a fixed document. Browsers revalidate it on every load (no-cache)

@@ -3,7 +3,7 @@ SERVICES := ingestor refdata normalizer detector correlator api
 VERSION  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
 
 .DEFAULT_GOAL := help
-.PHONY: help build test test-race test-integration vet fmt fmt-check lint vuln tidy check generate proto-lint api-generate api-lint api-swagger-ui \
+.PHONY: help build test test-race test-integration vet fmt fmt-check lint vuln tidy check generate proto-lint api-generate api-lint api-swagger-ui keycloak-key token passkey-invite \
 	up down logs migrate migrate-status refdata replay replay-clean image dev-up dev-shell dev-down
 
 help: ## Show available targets
@@ -42,6 +42,7 @@ api-swagger-ui: ## Refresh the Swagger UI assets served at /docs (npm verifies t
 	rm -rf /tmp/swagger-ui && mkdir -p /tmp/swagger-ui
 	cd /tmp/swagger-ui && npm pack --silent swagger-ui-dist@$(SWAGGER_UI_VERSION) && tar xzf swagger-ui-dist-$(SWAGGER_UI_VERSION).tgz
 	cp /tmp/swagger-ui/package/swagger-ui-bundle.js /tmp/swagger-ui/package/swagger-ui.css \
+		/tmp/swagger-ui/package/oauth2-redirect.html /tmp/swagger-ui/package/oauth2-redirect.js \
 		/tmp/swagger-ui/package/favicon-32x32.png /tmp/swagger-ui/package/LICENSE internal/api/docs/
 
 api-lint: ## Lint the OpenAPI contract
@@ -75,8 +76,27 @@ check: fmt-check vet lint vuln proto-lint test-race build ## Everything CI runs
 
 # ---- Host targets: local stack, images and dev container ----
 
-up: ## Build and start the local stack (Kafka, PostgreSQL, topics, logins, migrations, Routinator, pipeline services)
-	$(COMPOSE) up -d --build kafka kafka-init postgres db-logins migrate mongo mongo-init routinator $(SERVICES)
+# Identity (Keycloak, realm "bgp"): no passwords and no client secrets. Scripts
+# authenticate with a signed key; people register a passkey from an e-mailed link.
+KEYCLOAK_KEY := deploy/keycloak/dev/keys.env
+CLIENT ?= bgp-scripts
+NAME   ?= researcher
+DEVTOOL = $(COMPOSE) run --rm --no-deps -e KEYCLOAK_URL=http://keycloak:8080 \
+	-e OIDC_TOKEN_URL=http://keycloak:8080/realms/bgp/protocol/openid-connect/token dev go run ./cmd/devtoken
+
+up: $(KEYCLOAK_KEY) ## Build and start the local stack (Kafka, PostgreSQL, MongoDB, Keycloak, migrations, Routinator, services)
+	$(COMPOSE) up -d --build kafka kafka-init postgres db-logins migrate mongo mongo-init routinator mailpit keycloak $(SERVICES)
+
+$(KEYCLOAK_KEY):
+	$(COMPOSE) run --rm --no-deps dev go run ./cmd/devtoken keygen
+
+keycloak-key: $(KEYCLOAK_KEY) ## Create the local scripts clients' signing key (once; git-ignored; make up does it)
+
+token: ## Print an access token for a scripts client, e.g. curl -H "Authorization: Bearer $$(make -s token)" (CLIENT=bgp-research-scripts for exports only)
+	@$(DEVTOOL) token -client $(CLIENT) 2>/dev/null || $(DEVTOOL) token -client $(CLIENT)
+
+passkey-invite: ## E-mail a user a passkey enrolment link, shown in Mailpit at http://localhost:8025 (NAME=researcher)
+	@$(DEVTOOL) invite -user $(NAME)
 
 down: ## Stop all containers (volumes are kept)
 	$(COMPOSE) down

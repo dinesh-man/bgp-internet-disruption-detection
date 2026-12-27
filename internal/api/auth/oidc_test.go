@@ -68,7 +68,7 @@ func (ti *testIssuer) token(t *testing.T, mutate func(*jwt.Claims, map[string]an
 
 func TestOIDCVerifier(t *testing.T) {
 	ti := newTestIssuer(t)
-	v, err := NewOIDC(context.Background(), ti.srv.URL, "bgp-api")
+	v, err := NewOIDC(context.Background(), ti.srv.URL, "", "bgp-api")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestOIDCVerifier(t *testing.T) {
 			t.Errorf("%s: accepted (%v)", name, err)
 		}
 	}
-	if _, err := NewOIDC(context.Background(), ti.srv.URL, ""); err == nil {
+	if _, err := NewOIDC(context.Background(), ti.srv.URL, "", ""); err == nil {
 		t.Error("a verifier without audience was created")
 	}
 }

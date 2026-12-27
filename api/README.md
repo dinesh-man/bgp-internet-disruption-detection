@@ -11,10 +11,12 @@ api/                                         internal/api/
 ├── incidents/   ◄───────────────────────────┤── incidents/     handler.go · service.go · repository.go · model.go
 ├── evidence/    ◄───────────────────────────┤── evidence/      handler.go · service.go · repository.go · model.go
 ├── statistics/  ◄───────────────────────────┤── statistics/    handler.go · service.go · repository.go · model.go
-└── shared/      ◄───────────────────────────┤── shared/        errors, problem details, JSON/ETag, query parsing, pagination
-      problem details, networks, ETag,       ├── router/        binds handlers to contract operations; per-route chains
-      If-None-Match, cursor, limit,          ├── middleware/    request ID, recover, headers, telemetry, deadline, access, validate
-      common error responses                 ├── auth/          bearer-token verification (OIDC/JWKS), principal and scopes
+├── exports/     ◄───────────────────────────┤── exports/       the same four files + worker.go (builds exports)
+└── shared/      ◄───────────────────────────┤── shared/        errors, problem details, JSON/ETag, query parsing, pagination,
+      problem details, networks, ETag,       │                  the evidence document's representation
+      If-None-Match, cursor, limit,          ├── router/        binds handlers to contract operations; per-route chains
+      common error responses, the            ├── middleware/    request ID, recover, headers, telemetry, deadline, access, validate
+      security scheme (security.yaml)        ├── auth/          bearer-token verification (OIDC/JWKS), principal and scopes
                                              ├── contract/      GENERATED: request/response types (DTOs)
                                              └── docs/          Swagger UI
 ```
@@ -23,7 +25,9 @@ api/                                         internal/api/
 |---|---|
 | `paths.yaml` | The module's operations; each top-level key is one path, referenced from `openapi.yaml` |
 | `schemas.yaml` | The module's request and response types |
-| `parameters.yaml`, `responses.yaml` | Parameters and responses specific to the module (incidents) |
+| `parameters.yaml`, `responses.yaml` | Parameters and responses specific to the module |
+
+**Security:** an operation that needs a token lists its scopes, e.g. `security: [{keycloak: [exports:create]}]`; the scheme is defined once in `shared/security.yaml` and its scopes are explained in [docs/api.md](../docs/api.md#authentication-and-permissions). Operations without `security` are public. An operation whose response may take long (a download, a stream) is marked `x-streaming: true`: the router then gives it no request deadline, and the handler bounds each write itself.
 
 **Naming:** every operation's `operationId` is PascalCase and is exactly the name of its Go handler method — `operationId: ListIncidents` is served by `incidents.Handler.ListIncidents` — so one search finds both.
 

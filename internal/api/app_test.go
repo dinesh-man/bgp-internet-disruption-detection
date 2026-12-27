@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,8 +23,10 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	specfile "github.com/dinesh-man/bgp-internet-disruption-detection/api"
+	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/api/auth"
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/api/contract"
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/api/evidence"
+	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/api/exports"
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/api/incidents"
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/api/shared"
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/api/statistics"
@@ -91,6 +95,84 @@ func (memStats) Counts(context.Context, time.Time) ([]statistics.Count, error) {
 	return []statistics.Count{{Country: "EG", Kind: "country_visibility_loss", Started: 1, Open: 1}}, nil
 }
 
+// memExports keeps exports in memory; one export, finished, can be downloaded.
+type memExports struct {
+	mu   *sync.Mutex
+	rows map[string]exports.Export
+	keys map[string]string
+}
+
+func (m memExports) Insert(_ context.Context, e exports.Export, key, hash string) (exports.Export, string, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if id, ok := m.keys[e.Owner+key]; ok && key != "" {
+		return m.rows[id], hash, false, nil
+	}
+	m.keys[e.Owner+key], m.rows[e.ID] = e.ID, e
+	return e, hash, true, nil
+}
+
+func (m memExports) ByKey(_ context.Context, owner, key string) (exports.Export, string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if id, ok := m.keys[owner+key]; ok {
+		return m.rows[id], "other", nil // any repeat in this test differs from the original
+	}
+	return exports.Export{}, "", shared.ErrNotFound
+}
+
+func (m memExports) Pending(context.Context, string) (int, error) { return 0, nil }
+
+func (m memExports) Get(_ context.Context, owner, id string) (exports.Export, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if e, ok := m.rows[id]; ok && e.Owner == owner {
+		return e, nil
+	}
+	return exports.Export{}, shared.ErrNotFound
+}
+
+func (m memExports) List(_ context.Context, owner string, _ *shared.Cursor, _ int) ([]exports.Export, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []exports.Export
+	for _, e := range m.rows {
+		if e.Owner == owner {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+func (m memExports) Lines(_ context.Context, _ string, fn func(string) error) error {
+	for _, l := range []string{`{"type":"manifest"}`, `{"type":"end","incidents":0}`} {
+		if err := fn(l); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// testVerifier accepts a few fixed tokens.
+type testVerifier struct{}
+
+func (testVerifier) Verify(_ context.Context, token string) (auth.Principal, error) {
+	scopes := map[string][]string{
+		"integrator": {"exports:create", "exports:read", "webhooks:manage"},
+		"researcher": {"exports:create", "exports:read"},
+		"nobody":     nil,
+	}
+	s, ok := scopes[token]
+	if !ok {
+		return auth.Principal{}, errors.New("invalid token")
+	}
+	p := auth.Principal{Subject: "sub-" + token, Scopes: map[string]struct{}{}}
+	for _, x := range s {
+		p.Scopes[x] = struct{}{}
+	}
+	return p, nil
+}
+
 func fixtures() Repositories {
 	rows := make([]incidents.Incident, 23)
 	for i := range rows {
@@ -109,7 +191,11 @@ func fixtures() Repositories {
 		Summary: "s", Network: &evidencedoc.NetworkInfo{ASN: 64500, Name: "NET", Country: "EG"}}}
 	doc.ContentHash = evidencedoc.ContentHash(doc.Document)
 	rows[0].EvidenceHash = &doc.ContentHash
-	return Repositories{Incidents: memIncidents{rows: rows}, Evidence: memEvidence{doc: doc}, Statistics: memStats{}}
+	finished, expires, n := t0, t0.AddDate(1, 0, 0), int32(0)
+	done := exports.Export{ID: strings.Repeat("e", 32), Owner: "sub-researcher", Status: exports.StatusSucceeded, CreatedAt: t0,
+		StartedAt: &finished, FinishedAt: &finished, ExpiresAt: &expires, Incidents: &n, Request: exports.Request{Since: t0.Add(-time.Hour), Until: t0}}
+	ex := memExports{mu: &sync.Mutex{}, rows: map[string]exports.Export{done.ID: done}, keys: map[string]string{}}
+	return Repositories{Incidents: memIncidents{rows: rows}, Evidence: memEvidence{doc: doc}, Statistics: memStats{}, Exports: ex}
 }
 
 // contractChecker validates responses against the bundled contract.
@@ -171,8 +257,9 @@ func pathValue(template, actual, name string) string {
 func newApp(t *testing.T) (http.Handler, *contractChecker) {
 	t.Helper()
 	h, err := New(Deps{
-		Config:       Config{PublicBaseURL: "https://api.example.org", CORSOrigins: []string{"*"}, RequestTimeout: 5 * time.Second, StatsTTL: 30 * time.Second},
-		Repositories: fixtures(), Registry: prometheus.NewRegistry(), Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Config: Config{PublicBaseURL: "https://api.example.org", CORSOrigins: []string{"*"}, RequestTimeout: 5 * time.Second, StatsTTL: 30 * time.Second,
+			OIDCIssuer: "http://localhost:8180/realms/bgp", ExportMaxRange: 366 * 24 * time.Hour, ExportMaxPending: 3},
+		Repositories: fixtures(), Verifier: testVerifier{}, Registry: prometheus.NewRegistry(), Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -182,7 +269,15 @@ func newApp(t *testing.T) (http.Handler, *contractChecker) {
 
 func get(t *testing.T, h http.Handler, c *contractChecker, target string, header ...string) *httptest.ResponseRecorder {
 	t.Helper()
-	r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, target, nil)
+	return do(t, h, c, http.MethodGet, target, "", header...)
+}
+
+func do(t *testing.T, h http.Handler, c *contractChecker, method, target, body string, header ...string) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequestWithContext(context.Background(), method, target, strings.NewReader(body))
+	if body != "" {
+		r.Header.Set("Content-Type", "application/json")
+	}
 	for i := 0; i+1 < len(header); i += 2 {
 		r.Header.Set(header[i], header[i+1])
 	}
@@ -259,6 +354,66 @@ func TestEveryResponseMatchesTheContract(t *testing.T) {
 	}
 }
 
+// TestProtectedOperations exercises the exports operations through the full
+// stack: tokens and scopes are checked before validation and the handler, and
+// every response matches the contract.
+func TestProtectedOperations(t *testing.T) {
+	h, c := newApp(t)
+	body := `{"since":"2026-12-01T00:00:00Z","until":"2026-12-20T00:00:00Z","kinds":["visibility_loss"]}`
+	bearer := func(tok string) []string { return []string{"Authorization", "Bearer " + tok} }
+
+	w := do(t, h, c, http.MethodPost, "/v1/exports", body)
+	if w.Code != 401 || w.Header().Get("WWW-Authenticate") != `Bearer realm="api"` {
+		t.Errorf("no token: %d %v", w.Code, w.Header())
+	}
+	if w := do(t, h, c, http.MethodPost, "/v1/exports", body, bearer("forged")...); w.Code != 401 ||
+		!strings.Contains(w.Header().Get("WWW-Authenticate"), "invalid_token") {
+		t.Errorf("invalid token: %d %v", w.Code, w.Header())
+	}
+	if w := do(t, h, c, http.MethodPost, "/v1/exports", body, bearer("nobody")...); w.Code != 403 ||
+		!strings.Contains(w.Body.String(), "exports:create") {
+		t.Errorf("missing scope: %d %s", w.Code, w.Body)
+	}
+	if w := do(t, h, c, http.MethodPost, "/v1/exports", `{"since":"yesterday"}`, bearer("nobody")...); w.Code != 403 {
+		t.Errorf("access is checked before validation: %d", w.Code)
+	}
+	if w := do(t, h, c, http.MethodPost, "/v1/exports", `{"since":"2026-12-01T00:00:00Z"}`, bearer("researcher")...); w.Code != 400 {
+		t.Errorf("invalid body: %d", w.Code)
+	}
+	w = do(t, h, c, http.MethodPost, "/v1/exports", body, append(bearer("researcher"), "Idempotency-Key", "k-0000001")...)
+	if w.Code != 202 || !strings.HasPrefix(w.Header().Get("Location"), "https://api.example.org/v1/exports/") ||
+		w.Header().Get("Cache-Control") != "private, no-cache" || w.Header().Get("Vary") != "Authorization" {
+		t.Fatalf("create: %d %v %s", w.Code, w.Header(), w.Body)
+	}
+	if w := do(t, h, c, http.MethodPost, "/v1/exports", body, append(bearer("researcher"), "Idempotency-Key", "k-0000001")...); w.Code != 409 {
+		t.Errorf("idempotency conflict: %d", w.Code)
+	}
+
+	done := "/v1/exports/" + strings.Repeat("e", 32)
+	w = get(t, h, c, done, bearer("researcher")...)
+	if w.Code != 200 {
+		t.Fatalf("get: %d %s", w.Code, w.Body)
+	}
+	if w := get(t, h, c, done, append(bearer("researcher"), "If-None-Match", w.Header().Get("ETag"))...); w.Code != 304 {
+		t.Errorf("conditional get: %d", w.Code)
+	}
+	if w := get(t, h, c, done, bearer("integrator")...); w.Code != 404 {
+		t.Errorf("someone else's export: %d", w.Code)
+	}
+	if w := get(t, h, c, "/v1/exports?limit=10", bearer("researcher")...); w.Code != 200 || !strings.Contains(w.Body.String(), `"items":[`) {
+		t.Errorf("list: %d %s", w.Code, w.Body)
+	}
+	if w := get(t, h, c, done+"/download", bearer("researcher")...); w.Code != 200 || w.Header().Get("Content-Type") != "application/gzip" {
+		t.Errorf("download: %d %v", w.Code, w.Header())
+	}
+	if w := get(t, h, c, "/v1/exports/"+strings.Repeat("f", 32)+"/download", bearer("researcher")...); w.Code != 404 {
+		t.Errorf("download of an unknown export: %d", w.Code)
+	}
+	if w := get(t, h, c, "/v1/incidents", bearer("forged")...); w.Code != 200 {
+		t.Errorf("public operations ignore tokens: %d", w.Code)
+	}
+}
+
 func TestDocumentationAndUnknownRoutes(t *testing.T) {
 	h, c := newApp(t)
 	w := get(t, h, c, "/openapi.yaml")
@@ -272,7 +427,8 @@ func TestDocumentationAndUnknownRoutes(t *testing.T) {
 		t.Errorf("contract as JSON: %d", w.Code)
 	}
 	if w := get(t, h, c, "/docs/"); w.Code != 200 || !strings.Contains(w.Body.String(), "swagger-ui-bundle.js") ||
-		!strings.Contains(w.Header().Get("Content-Security-Policy"), "script-src 'self'") {
+		!strings.Contains(w.Header().Get("Content-Security-Policy"), "script-src 'self'") ||
+		!strings.Contains(w.Header().Get("Content-Security-Policy"), "connect-src 'self' http://localhost:8180;") {
 		t.Errorf("Swagger UI: %d %v", w.Code, w.Header())
 	}
 	if w := get(t, h, c, "/"); w.Code != http.StatusFound {
@@ -299,11 +455,17 @@ func TestEveryContractOperationIsBound(t *testing.T) {
 		}
 	}
 	slices.Sort(ops)
-	want := []string{"GetCountryStatistics", "GetIncident", "GetIncidentEvidence", "ListIncidents", "VerifyIncidentEvidence"}
+	want := []string{"CreateExport", "DownloadExport", "GetCountryStatistics", "GetExport", "GetIncident", "GetIncidentEvidence",
+		"ListExports", "ListIncidents", "VerifyIncidentEvidence"}
 	if !slices.Equal(ops, want) {
 		t.Fatalf("contract operations %v; update app.go and this list together (want %v)", ops, want)
 	}
 	if _, err := New(Deps{Repositories: Repositories{}, Registry: prometheus.NewRegistry()}); err == nil {
 		t.Error("New without repositories succeeded")
+	}
+	_, err := New(Deps{Config: Config{PublicBaseURL: "https://api.example.org", RequestTimeout: time.Second, StatsTTL: time.Second},
+		Repositories: fixtures(), Registry: prometheus.NewRegistry(), Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if err == nil || !strings.Contains(err.Error(), "no token verifier") {
+		t.Errorf("protected operations without a verifier: %v", err)
 	}
 }

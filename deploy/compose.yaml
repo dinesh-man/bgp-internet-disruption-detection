@@ -39,6 +39,10 @@ services:
       MONGO_TEST_URL: mongodb://correlator:${CORRELATOR_MONGO_PASSWORD:-correlator-mongo-local-only}@mongo:27017/evidence_test?authSource=evidence
       POSTGRES_TEST_API_URL: postgres://api:${API_DB_PASSWORD:-api-local-only}@postgres:5432/bgp_test?sslmode=disable
       MONGO_TEST_API_URL: mongodb://api:${API_MONGO_PASSWORD:-api-mongo-local-only}@mongo:27017/evidence_test?authSource=evidence
+      # Identity-provider integration tests: the local Keycloak and the scripts clients' key.
+      OIDC_TEST_ISSUER: http://localhost:8180/realms/bgp
+      OIDC_TEST_DISCOVERY_URL: http://keycloak:8080/realms/bgp
+      OIDC_TEST_KEY: /workspace/deploy/keycloak/dev/bgp-scripts.key.pem
     volumes:
       - ..:/workspace
       - go-mod-cache:/go/pkg/mod
@@ -171,6 +175,7 @@ services:
       DETECTOR_DB_PASSWORD: ${DETECTOR_DB_PASSWORD:-detector-local-only}
       CORRELATOR_DB_PASSWORD: ${CORRELATOR_DB_PASSWORD:-correlator-local-only}
       API_DB_PASSWORD: ${API_DB_PASSWORD:-api-local-only}
+      KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-keycloak-db-local-only}
     volumes:
       - ./postgres-logins.sh:/postgres-logins.sh:ro
 
@@ -391,10 +396,16 @@ services:
         condition: service_completed_successfully
       mongo-init:
         condition: service_completed_successfully
+      keycloak:
+        condition: service_healthy
     environment:
       POSTGRES_URL: postgres://api:${API_DB_PASSWORD:-api-local-only}@postgres:5432/bgp?sslmode=disable
       MONGO_URL: mongodb://api:${API_MONGO_PASSWORD:-api-mongo-local-only}@mongo:27017/evidence?authSource=evidence
       PUBLIC_BASE_URL: http://localhost:8000
+      # Tokens are required for protected operations, locally too.
+      OIDC_ISSUER: http://localhost:8180/realms/bgp
+      OIDC_DISCOVERY_URL: http://keycloak:8080/realms/bgp
+      OIDC_AUDIENCE: bgp-api
       LOG_LEVEL: info
       GOMEMLIMIT: 100MiB
     deploy:
@@ -405,6 +416,80 @@ services:
     ports:
       - "8000:8000"            # the API: http://localhost:8000/docs
       - "8085:8080"            # health and metrics: http://localhost:8085/metrics
+
+  # ---- Identity (Keycloak) -------------------------------------------------------
+  # OpenID Connect provider for the API's protected operations. Realm "bgp" comes
+  # from keycloak/realm-bgp.json (imported when the realm does not exist yet):
+  # passkeys for people, signed keys (private_key_jwt) for scripts, no passwords
+  # and no client secrets. Tokens carry the iss of the browser-facing URL
+  # (http://localhost:8180) wherever they are requested from.
+  keycloak:
+    build:
+      context: ./keycloak
+    image: bgp-disruption/keycloak:local
+    command: ["start", "--optimized", "--import-realm"]
+    restart: unless-stopped
+    user: "1000:0"               # the image's non-root keycloak user
+    read_only: true
+    tmpfs:
+      - /opt/keycloak/data:uid=1000
+      - /tmp:uid=1000
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      db-logins:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_started
+    env_file:
+      - path: ./keycloak/dev/keys.env  # the scripts clients' certificate (make keycloak-key)
+        required: false
+    environment:
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-keycloak-db-local-only}
+      KC_HTTP_ENABLED: "true"            # local only; production terminates TLS in front of Keycloak
+      KC_HOSTNAME: http://localhost:8180
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      # Keycloak's own administrator (master realm), for the admin console only;
+      # local value, never a user of the platform.
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-keycloak-admin-local-only}
+      JAVA_OPTS_KC_HEAP: -XX:MaxRAMPercentage=60
+    volumes:
+      - ./keycloak/realm-bgp.json:/opt/keycloak/data/import/realm-bgp.json:ro
+    ports:
+      - "8180:8080"              # login pages and admin console: http://localhost:8180
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
+
+  # Catches e-mail locally (passkey enrolment links); never delivers anything.
+  # Messages: http://localhost:8025
+  mailpit:
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+    restart: unless-stopped
+    user: "65534:65534"          # nobody
+    read_only: true
+    tmpfs:
+      - /tmp:uid=65534
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "8025:8025"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128M
 
   # ---- Historical replay (make replay EVENT=...): profile "replay" only ----
   # The same images as the live pipeline, a second time, on replay topics and the

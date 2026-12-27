@@ -1,5 +1,6 @@
-// Command api serves the public read API (contract: api/openapi.yaml): incidents
-// from PostgreSQL and their evidence from MongoDB.
+// Command api serves the API (contract: api/openapi.yaml): incidents from
+// PostgreSQL and their evidence from MongoDB, publicly; evidence exports to
+// callers with a token, built by workers in the same process.
 package main
 
 import (
@@ -16,6 +17,7 @@ import (
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/api"
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/api/auth"
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/api/evidence"
+	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/api/exports"
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/api/incidents"
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/api/statistics"
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/platform"
@@ -41,7 +43,7 @@ func run() error {
 	reg := platform.NewRegistry()
 	ctx := context.Background()
 
-	pool, err := postgres.Connect(ctx, cfg.PostgresURL, "api", 10)
+	pool, err := postgres.Connect(ctx, cfg.PostgresURL, "api", int32(10+cfg.ExportWorkers+1)) //nolint:gosec // small configured number
 	if err != nil {
 		return err
 	}
@@ -55,12 +57,17 @@ func run() error {
 	var verifier auth.Verifier
 	if cfg.OIDCIssuer != "" {
 		dctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		verifier, err = auth.NewOIDC(dctx, cfg.OIDCIssuer, cfg.OIDCAudience)
+		verifier, err = auth.NewOIDC(dctx, cfg.OIDCIssuer, cfg.OIDCDiscovery, cfg.OIDCAudience)
 		cancel()
 		if err != nil {
 			return err
 		}
 	}
+
+	exportStore := exports.NewStore(pool, evidenceDB.Collection("incidents"), mongoClient.Database(cfg.ExportsDatabase).Collection("chunks"))
+	worker := exports.NewWorker(exportStore, exports.WorkerConfig{
+		Concurrency: cfg.ExportWorkers, Lease: cfg.ExportLease, TTL: cfg.ExportTTL, ChunkBytes: 4 << 20,
+	}, log)
 
 	handler, err := api.New(api.Deps{
 		Config: cfg,
@@ -68,6 +75,7 @@ func run() error {
 			Incidents:  incidents.NewPostgres(pool),
 			Evidence:   evidence.NewStore(evidenceDB.Collection("incidents"), pool),
 			Statistics: statistics.NewPostgres(pool),
+			Exports:    exportStore,
 		},
 		Verifier: verifier,
 		Registry: reg,
@@ -81,7 +89,8 @@ func run() error {
 		"mongodb":  func(ctx context.Context) error { return mongoClient.Ping(ctx, nil) },
 	}, log)
 	log.Info("starting", "listen", cfg.ListenAddr, "public_base_url", cfg.PublicBaseURL, "token_verification", verifier != nil)
-	return platform.Run(ctx, api.NewServer(cfg, handler, log).Run, health.Run)
+	return platform.Run(ctx, api.NewServer(cfg, handler, log).Run, health.Run,
+		func(ctx context.Context) error { worker.Run(ctx); return nil })
 }
 
 // connectMongo connects to the evidence database named in the URL.

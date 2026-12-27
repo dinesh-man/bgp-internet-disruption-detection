@@ -1,0 +1,177 @@
+# Exports module: operations. Each key is one path item, referenced from api/openapi.yaml.
+# Exports belong to whoever created them (the token's subject): callers see only
+# their own, and someone else's export answers 404.
+
+exports:
+  post:
+    operationId: CreateExport
+    tags: [Exports]
+    summary: Start an evidence export
+    description: |
+      Starts building a downloadable bundle of incidents and their evidence documents
+      (with content hashes) for a time range and filters, and answers at once with
+      `202 Accepted`; poll the export (`Location`) until it has succeeded, then
+      download it.
+    security:
+      - keycloak: [exports:create]
+    parameters:
+      - $ref: "parameters.yaml#/IdempotencyKey"
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: "schemas.yaml#/ExportRequest"
+    responses:
+      "202":
+        description: The export was accepted (or, with a repeated `Idempotency-Key`, already exists).
+        headers:
+          Location:
+            description: The export's URL.
+            schema:
+              type: string
+        content:
+          application/json:
+            schema:
+              $ref: "schemas.yaml#/Export"
+      "400":
+        $ref: "../shared/responses.yaml#/BadRequest"
+      "401":
+        $ref: "../shared/responses.yaml#/Unauthorized"
+      "403":
+        $ref: "../shared/responses.yaml#/Forbidden"
+      "409":
+        description: The `Idempotency-Key` was used for a different request (`idempotency-conflict`).
+        content:
+          application/problem+json:
+            schema:
+              $ref: "../shared/schemas.yaml#/Problem"
+      "429":
+        description: Too many exports are queued or running for this caller (`too-many-exports`).
+        content:
+          application/problem+json:
+            schema:
+              $ref: "../shared/schemas.yaml#/Problem"
+      default:
+        $ref: "../shared/responses.yaml#/Error"
+  get:
+    operationId: ListExports
+    tags: [Exports]
+    summary: List one's own exports, newest first
+    security:
+      - keycloak: [exports:read]
+    parameters:
+      - $ref: "../shared/parameters.yaml#/Cursor"
+      - $ref: "../shared/parameters.yaml#/Limit"
+    responses:
+      "200":
+        description: A page of exports.
+        headers:
+          Link:
+            description: 'RFC 8288 link to the next page, `<...>; rel="next"`, when there is one.'
+            schema:
+              type: string
+        content:
+          application/json:
+            schema:
+              $ref: "schemas.yaml#/ExportPage"
+      "400":
+        $ref: "../shared/responses.yaml#/BadRequest"
+      "401":
+        $ref: "../shared/responses.yaml#/Unauthorized"
+      "403":
+        $ref: "../shared/responses.yaml#/Forbidden"
+      default:
+        $ref: "../shared/responses.yaml#/Error"
+
+export:
+  get:
+    operationId: GetExport
+    tags: [Exports]
+    summary: Get an export's status
+    security:
+      - keycloak: [exports:read]
+    parameters:
+      - $ref: "parameters.yaml#/ExportID"
+      - $ref: "../shared/parameters.yaml#/IfNoneMatch"
+    responses:
+      "200":
+        description: The export.
+        headers:
+          ETag:
+            $ref: "../shared/headers.yaml#/ETag"
+        content:
+          application/json:
+            schema:
+              $ref: "schemas.yaml#/Export"
+      "304":
+        $ref: "../shared/responses.yaml#/NotModified"
+      "400":
+        $ref: "../shared/responses.yaml#/BadRequest"
+      "401":
+        $ref: "../shared/responses.yaml#/Unauthorized"
+      "403":
+        $ref: "../shared/responses.yaml#/Forbidden"
+      "404":
+        description: No such export (`not-found`).
+        content:
+          application/problem+json:
+            schema:
+              $ref: "../shared/schemas.yaml#/Problem"
+      default:
+        $ref: "../shared/responses.yaml#/Error"
+
+download:
+  get:
+    operationId: DownloadExport
+    tags: [Exports]
+    summary: Download an export
+    description: |
+      Newline-delimited JSON, gzip-compressed: a `manifest` line (format, export,
+      request, when it was built), one `incident` line per incident with its
+      evidence document and content hash, and an `end` line with the number of
+      incidents — so a truncated download is recognisable.
+    x-streaming: true
+    security:
+      - keycloak: [exports:read]
+    parameters:
+      - $ref: "parameters.yaml#/ExportID"
+    responses:
+      "200":
+        description: The bundle.
+        headers:
+          Content-Disposition:
+            description: '`attachment; filename="export-<id>.ndjson.gz"`.'
+            schema:
+              type: string
+        content:
+          application/gzip:
+            schema:
+              type: string
+              format: binary
+      "400":
+        $ref: "../shared/responses.yaml#/BadRequest"
+      "401":
+        $ref: "../shared/responses.yaml#/Unauthorized"
+      "403":
+        $ref: "../shared/responses.yaml#/Forbidden"
+      "404":
+        description: No such export (`not-found`).
+        content:
+          application/problem+json:
+            schema:
+              $ref: "../shared/schemas.yaml#/Problem"
+      "409":
+        description: The export has not succeeded (`export-not-ready`).
+        content:
+          application/problem+json:
+            schema:
+              $ref: "../shared/schemas.yaml#/Problem"
+      "410":
+        description: The export's result has expired (`export-expired`).
+        content:
+          application/problem+json:
+            schema:
+              $ref: "../shared/schemas.yaml#/Problem"
+      default:
+        $ref: "../shared/responses.yaml#/Error"

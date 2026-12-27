@@ -21,3 +21,6 @@ coverage.*
 .vscode/
 *.swp
 .DS_Store
+
+# Local identity-provider keys (make keycloak-key); never committed
+/deploy/keycloak/dev/

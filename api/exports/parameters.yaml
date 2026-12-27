@@ -1,0 +1,23 @@
+# Exports module: parameters.
+
+ExportID:
+  name: exportId
+  in: path
+  required: true
+  description: Export ID.
+  schema:
+    type: string
+    pattern: "^[0-9a-f]{32}$"
+
+IdempotencyKey:
+  name: Idempotency-Key
+  in: header
+  description: |
+    Makes retries safe: repeating a request with the same key returns the export
+    created by the first one instead of starting another. Reusing a key with a
+    different request is rejected (`idempotency-conflict`). Keys are per caller.
+  schema:
+    type: string
+    minLength: 8
+    maxLength: 128
+    pattern: "^[A-Za-z0-9._:-]+$"

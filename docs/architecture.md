@@ -94,7 +94,7 @@ flowchart LR
     linkStyle default stroke:#1c7ed6,stroke-width:2px
 ```
 
-**Serving:** `api` reads incidents (PostgreSQL) and evidence (MongoDB) with read-only logins and serves them over a contract-first REST API ([api.md](api.md)). *Planned (Step 7b):* the correlator publishes incident changes to `incidents.events` through a transactional outbox; the API streams them to browsers (Server-Sent Events) and `notifier` delivers them as signed webhooks.
+**Serving:** `api` reads incidents (PostgreSQL) and evidence (MongoDB) with read-only logins and serves them over a contract-first REST API ([api.md](api.md)). *Future work:* the correlator publishes incident changes to `incidents.events` through a transactional outbox; the API streams them to browsers (Server-Sent Events) and `notifier` delivers them as signed webhooks.
 
 ## 3. Components
 
@@ -107,10 +107,10 @@ Each component has one name used everywhere: `cmd/<name>` (program), `internal/<
 | **normalizer** | Deployment | `routing.raw`, reference data (read-only) | `routing.normalized`, `routing.dlq` | Reference data cached in memory | Kafka partitions |
 | **detector** | Deployment (stateful) | `routing.normalized`, RIS snapshots, Routinator (RPKI) | `routing.anomalies` | Routing state in memory; checkpoints in Postgres schema `detector` | Kafka partitions |
 | **correlator** | Deployment (stateful) | `routing.anomalies`, `routing.network-sizes`, reference data (read-only) | Postgres schema `incidents` (with reports); MongoDB `evidence` ([ADR-0005](adr/0005-postgresql-incidents-mongodb-evidence.md)) | Open incidents in Postgres; network sizes and names in memory | Kafka partitions |
-| **api** | Deployment | Incidents and evidence (read-only logins) | REST API (OpenAPI contract, Swagger UI); *7b:* SSE stream | None | Replicas |
+| **api** | Deployment | Incidents and evidence (read-only logins); tokens from Keycloak | REST API (OpenAPI contract, Swagger UI); evidence exports (Postgres `api`, MongoDB `exports`); *future:* SSE stream | Export jobs in Postgres | Replicas (export workers share the queue) |
 | **notifier** *(planned)* | Deployment | `incidents.events` | Webhook deliveries | Delivery attempts | Kafka partitions |
 
-Third-party containers: Kafka (KRaft mode), PostgreSQL, MongoDB, Routinator.
+Third-party containers: Kafka (KRaft mode), PostgreSQL, MongoDB, Routinator, Keycloak (identity), and Mailpit locally (catches e-mail).
 
 ### Why these boundaries
 
@@ -147,7 +147,9 @@ One PostgreSQL server and one MongoDB server, with **one schema per owner** and 
 | Incidents and their anomalies (timeline) | Postgres `incidents` | correlator (login `correlator`) | api, notifier |
 | Evidence documents (one per incident, content hash, 1-year TTL) | MongoDB `evidence` | correlator (user `correlator`) | api |
 | Network sizes (latest per network and detector partition) | Kafka `routing.network-sizes` (compacted) | detector | correlator |
-| Users, roles, watchlists | Postgres `api` | api | notifier |
+| Export jobs (owner = token subject) | Postgres `api` | api (login `api`) | — |
+| Export results (chunks, 7-day TTL) | MongoDB `exports` | api (user `api`) | — |
+| Users, passkeys, clients, roles | Keycloak (its own Postgres database `keycloak`) | Keycloak | — (the API sees only tokens) |
 | Routing state | Memory | detector | — |
 | Detector checkpoints (rebuildable) | Postgres `detector` (UNLOGGED table) | detector (login `detector`) | — |
 
@@ -206,9 +208,11 @@ The detector reports single prefixes — about 8,000 anomalies a day across 1,65
 
 ## The API
 
-A small public read API, built contract-first ([api.md](api.md)): the OpenAPI contract is hand-written in modules under `api/` — one folder per resource (incidents, evidence, statistics) plus rarely changing `shared/` parts — and bundled into one file, embedded in the server. Each module is a Go package of the same name in `internal/api/` with one file per layer: `handler.go` (standard `net/http` handlers), `service.go` (rules), `repository.go` (PostgreSQL, MongoDB), `model.go`. One router binds the handlers to the contract's operations by `operationId` and assembles each route's middleware chain at start-up: telemetry, deadline, authentication and scope check (only on operations the contract protects), and contract validation — 4.7 µs of overhead per public request, 58 µs per protected one including the token's signature check. The API refuses to start if handlers and contract disagree. Request/response types (Go) and TypeScript types for a future user interface are generated from the contract, and CI fails if they are out of date.
+The API, built contract-first ([api.md](api.md)): reads are public, evidence exports need a token. The OpenAPI contract is hand-written in modules under `api/` — one folder per resource (incidents, evidence, statistics, exports) plus rarely changing `shared/` parts — and bundled into one file, embedded in the server. Each module is a Go package of the same name in `internal/api/` with one file per layer: `handler.go` (standard `net/http` handlers), `service.go` (rules), `repository.go` (PostgreSQL, MongoDB), `model.go`. One router binds the handlers to the contract's operations by `operationId` and assembles each route's middleware chain at start-up: telemetry, deadline, authentication and scope check (only on operations the contract protects), and contract validation — 4.7 µs of overhead per public request, 58 µs per protected one including the token's signature check. The API refuses to start if handlers and contract disagree. Request/response types (Go) and TypeScript types for a future user interface are generated from the contract, and CI fails if they are out of date.
 
-- **Reads only:** a PostgreSQL login with `SELECT` on `incidents` and a MongoDB user with `read`; it cannot change what the pipeline produced.
+- **Cannot change pipeline data:** a PostgreSQL login with `SELECT` on `incidents` and a MongoDB user with `read` on the evidence; it writes only its own data — export jobs (schema `api`) and their results (database `exports`).
+- **Identity:** Keycloak, realm `bgp` ([api.md](api.md#authentication-and-permissions)). People sign in with passkeys, scripts with signed keys (`private_key_jwt`); there are no passwords and no client secrets, and the platform keeps no users table — the token's `sub` is the owner of an export. Tokens are verified locally; the API reaches Keycloak only for discovery and its public keys.
+- **Exports:** `POST /v1/exports` answers `202`; workers in the API, woken by PostgreSQL `NOTIFY`, claim jobs with `FOR UPDATE SKIP LOCKED` under a renewed lease, write the result to MongoDB in chunks of about 4 MB with a 7-day TTL, and the download streams them as gzip-compressed newline-delimited JSON. A year of incidents builds in about 50 ms.
 - **Cursor pagination** on `(started_at, id)`, with indexes in that order with and without the common filters (migration 00006). Measured on a year of incidents at the production rate (70,000 incidents, 1.33 million anomalies): any page in 0.06 ms, against 10 ms for `OFFSET 69000`; filtered lists, an incident with its prefixes, and per-country counts all under 0.4 ms; an evidence document 0.6 ms. At these costs no cache is needed in front of the databases: responses carry strong `ETag`s for `304 Not Modified`, and the one aggregate (incidents per country) is reused for 30 seconds in memory, with concurrent misses sharing one query (singleflight).
 - **Evidence verification:** recomputes the content hash with the correlator's own code (`internal/evidence`) and compares it with the hashes stored in MongoDB and PostgreSQL. Checked live: all 212 incidents with evidence verified; the 215 that closed before evidence existed answer `no-evidence`.
 - **Production basics:** RFC 9457 problem details, request IDs, route-pattern metrics, per-request deadlines, CORS for browser clients, a strict Content-Security-Policy (Swagger UI is served from the binary, no CDN), and health and metrics on a separate internal port. Rate limiting is left to the network edge.
@@ -241,7 +245,7 @@ REPLAY:  replay job ─► replay.raw ──► normalizer ──► replay.norm
 | Ordering | Defined per topic by its message key ([kafka-topics.md](kafka-topics.md)) |
 | Configuration | Environment variables, validated per component at startup |
 | Lifecycle | Every component handles SIGTERM: stop intake, drain in-flight work, commit offsets, close connections |
-| Observability | Structured logs (`slog`), Prometheus metrics, OpenTelemetry traces propagated through Kafka headers |
+| Observability | Structured logs (`slog`) and Prometheus metrics; *future work:* OpenTelemetry traces propagated through Kafka headers |
 | Deployment | Every program builds into its own image and deploys independently |
 | Data | Single writer per schema; no component writes another component's data |
 | Security | Containers run non-root with a read-only filesystem, no Linux capabilities and no privilege escalation; untrusted input is size-limited, minimally parsed and fuzz-tested; HTTP servers set timeouts; dependencies and images are scanned in CI — see [SECURITY.md](../SECURITY.md) |
@@ -260,7 +264,7 @@ internal/platform/mrt/      }
 proto/<name>/v1/            Kafka message contracts and generated Go code
 migrations/                 PostgreSQL schema changes for the whole platform, one numbered sequence
 e2e/                        cross-component end-to-end and replay tests
-deploy/                     Dockerfile, compose.yaml, Helm chart
+deploy/                     Dockerfile, compose.yaml, Keycloak realm
 docs/                       this documentation
 ```
 
@@ -285,4 +289,4 @@ Full MRT archives are never committed: the regression excerpts (2.7 MB in total)
 - **Development:** fully containerised — a dev container with the pinned Go toolchain, golangci-lint, buf, govulncheck and goose, plus infrastructure containers, all in [deploy/compose.yaml](../deploy/compose.yaml) ([ADR-0004](adr/0004-containerised-development.md)).
 - **Images:** one multi-stage [Dockerfile](../deploy/Dockerfile); each program becomes its own small runtime image, and the `migrate` target packages the goose CLI with `migrations/`.
 - **Start-up order:** PostgreSQL → `migrate` → services that use the database; Kafka → `kafka-init` (topics) → services that use Kafka.
-- **Kubernetes (Step 8):** one Helm chart with a template per component; KEDA scales consumers on Kafka consumer lag.
+- **Kubernetes (future work):** one Helm chart with a template per component; KEDA scales consumers on Kafka consumer lag.

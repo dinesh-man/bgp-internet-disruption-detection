@@ -35,6 +35,9 @@ func Access(v auth.Verifier, scopes []string, log *slog.Logger) Middleware {
 					"the token lacks the required scope: "+strings.Join(missing, ", "))
 				return
 			}
+			// The response is the caller's own: never stored by shared caches.
+			w.Header().Set("Cache-Control", "private, no-cache")
+			w.Header().Add("Vary", "Authorization")
 			next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), p)))
 		})
 	}

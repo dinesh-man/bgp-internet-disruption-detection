@@ -11,6 +11,9 @@ import (
 	"github.com/dinesh-man/bgp-internet-disruption-detection/internal/api/shared"
 )
 
+// maxBody bounds request bodies; the API's requests are small JSON documents.
+const maxBody = 1 << 20
+
 // Validate checks the request against its operation in the contract — types,
 // patterns, ranges, enums of path, query and header parameters, and the body —
 // before the handler runs. The operation is fixed when the route is registered,
@@ -28,6 +31,9 @@ func Validate(route *routers.Route) Middleware {
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Body != nil {
+				r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+			}
 			params := make(map[string]string, len(pathParams))
 			for _, name := range pathParams {
 				params[name] = r.PathValue(name)

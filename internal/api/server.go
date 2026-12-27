@@ -24,9 +24,10 @@ func NewServer(cfg Config, handler http.Handler, log *slog.Logger) *Server {
 			Handler:           handler,
 			ReadHeaderTimeout: 5 * time.Second,
 			ReadTimeout:       10 * time.Second,
-			WriteTimeout:      cfg.RequestTimeout + 5*time.Second,
-			IdleTimeout:       120 * time.Second,
-			MaxHeaderBytes:    32 << 10,
+			// No server-wide WriteTimeout: normal routes get a per-request write
+			// deadline (middleware.Deadline); streaming routes set their own per write.
+			IdleTimeout:    120 * time.Second,
+			MaxHeaderBytes: 32 << 10,
 		},
 		shutdownTimeout: cfg.ShutdownTimeout,
 		log:             log,

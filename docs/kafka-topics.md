@@ -25,7 +25,7 @@ flowchart LR
 | `routing.dlq` | normalizer (and later others) | operators / reprocessing | original key | Original bytes + error headers | 7 days | **Live** |
 | `routing.anomalies` | detector | correlator | origin ASN | Protobuf `routing.v1.Anomaly` ([contract](../proto/routing/v1/anomaly.proto)) — start or end of a visibility loss, origin change or sub-prefix origin for one prefix, with evidence; keyed by the affected (expected) origin | 7 days | **Live** |
 | `routing.network-sizes` | detector | correlator | `<asn>/<detector partition>`, placed in the partition of `<asn>` | Protobuf `routing.v1.NetworkSize` ([contract](../proto/routing/v1/network_size.proto)) — how many prefixes a network normally originates, per detector partition | **Compacted**: latest value per key, kept indefinitely | **Live** |
-| `incidents.events` | correlator (transactional outbox) | api (live stream), notifier | incident ID | Protobuf `incident.v1.IncidentEvent` | 7 days | Step 7b |
+| `incidents.events` | correlator (transactional outbox) | api (live stream), notifier | incident ID | Protobuf `incident.v1.IncidentEvent` | 7 days | Future work |
 
 ### `routing.network-sizes`: a table on a topic
 
@@ -39,7 +39,7 @@ Most topics carry **events** — every record matters, and old ones expire. Netw
 
 Retention is a topic setting, defined where topics are created — never in service code — so the same images run everywhere.
 
-| Topic | Partitions | Local (compose `kafka-init`) | Production (Helm topic definitions, Step 8) |
+| Topic | Partitions | Local (compose `kafka-init`) | Production (Helm topic definitions, future work) |
 |---|---|---|---|
 | `routing.raw` | 6 | `retention.bytes` 256 MiB per partition (≈1.5 GiB total), `retention.ms` 6 h, `segment.bytes` 64 MiB | `retention.ms` 24 h, no size cap; broker disk sized from measured rate × 24 h × replication factor + headroom; alerts on disk usage and consumer lag |
 | `routing.normalized` | 6 | Same as `routing.raw` | Same as `routing.raw` |
@@ -74,7 +74,7 @@ Re-keying between stages is safe because each normalizer instance processes one 
 | `source` | ingestor | `rislive` or `mrt` (replay) |
 | `received_at` | ingestor | When the platform received the message (RFC 3339, UTC) |
 | `schema` | every producer | Message type and version: `rislive.message.v1` on `routing.raw`, `routing.v1.RoutingEvent` on `routing.normalized` |
-| `traceparent` | every producer (Step 8) | W3C trace context for OpenTelemetry |
+| `traceparent` | every producer (future work) | W3C trace context for OpenTelemetry |
 | `error`, `failed_stage` | DLQ producers | Why and where processing failed |
 | `source_topic`, `source_partition`, `source_offset` | DLQ producers | Where the original record can be found again |
 
