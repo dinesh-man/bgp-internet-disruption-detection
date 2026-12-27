@@ -1,0 +1,7 @@
+# Go code generated from the bundled contract (make api-generate): the request and
+# response types (DTOs) only. Handlers, routing and wiring are written by hand in
+# internal/api; the contract itself is embedded as is (api/embed.go).
+package: contract
+output: internal/api/contract/contract.gen.go
+generate:
+  models: true

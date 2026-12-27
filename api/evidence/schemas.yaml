@@ -1,0 +1,177 @@
+# Evidence module: the evidence document behind an incident, and its verification.
+
+EvidenceRules:
+  type: object
+  required: [share, min_prefixes, large_prefixes, large_share, quiet_minutes]
+  properties:
+    share:
+      type: number
+      format: double
+    min_prefixes:
+      type: integer
+    large_prefixes:
+      type: integer
+    large_share:
+      type: number
+      format: double
+    quiet_minutes:
+      type: number
+      format: double
+    country:
+      type: string
+      description: Country incidents only — the country rule.
+
+EvidencePrefix:
+  type: object
+  required: [anomaly_id, prefix, kind, started_at, baseline_peers, visible_peers]
+  properties:
+    anomaly_id:
+      type: string
+    prefix:
+      type: string
+    kind:
+      type: string
+    new_origin:
+      type: integer
+      format: int64
+    started_at:
+      type: string
+      format: date-time
+    ended_at:
+      type: string
+      format: date-time
+    resolution:
+      type: string
+    baseline_peers:
+      type: integer
+      format: int32
+    visible_peers:
+      type: integer
+      format: int32
+    rpki:
+      type: string
+    warming_up:
+      type: boolean
+
+EvidenceMember:
+  type: object
+  required: [incident_id, asn, started_at, peak_prefixes, network_prefixes]
+  properties:
+    incident_id:
+      type: string
+    asn:
+      type: integer
+      format: int64
+    name:
+      type: string
+    started_at:
+      type: string
+      format: date-time
+    peak_prefixes:
+      type: integer
+      format: int32
+    network_prefixes:
+      type: integer
+      format: int32
+
+TimelineEntry:
+  type: object
+  required: [at, event]
+  properties:
+    at:
+      type: string
+      format: date-time
+    event:
+      type: string
+      example: prefix_affected
+    prefix:
+      type: string
+    anomaly_id:
+      type: string
+    member_incident_id:
+      type: string
+
+Evidence:
+  type: object
+  required: [id, kind, status, started_at, rules, network_prefixes, affected_prefixes, current_prefixes, peak_prefixes, prefixes, members, timeline, summary, content_hash, updated_at]
+  properties:
+    id:
+      type: string
+    kind:
+      $ref: "../incidents/schemas.yaml#/IncidentKind"
+    status:
+      $ref: "../incidents/schemas.yaml#/IncidentStatus"
+    network:
+      $ref: "../shared/schemas.yaml#/Network"
+    new_origin:
+      $ref: "../shared/schemas.yaml#/Network"
+    country:
+      type: string
+    started_at:
+      type: string
+      format: date-time
+    ended_at:
+      type: string
+      format: date-time
+      nullable: true
+    rules:
+      $ref: "#/EvidenceRules"
+    network_prefixes:
+      type: integer
+      format: int32
+    affected_prefixes:
+      type: integer
+      format: int32
+    current_prefixes:
+      type: integer
+      format: int32
+    peak_prefixes:
+      type: integer
+      format: int32
+    prefixes:
+      type: array
+      items:
+        $ref: "#/EvidencePrefix"
+    members:
+      type: array
+      items:
+        $ref: "#/EvidenceMember"
+    timeline:
+      type: array
+      items:
+        $ref: "#/TimelineEntry"
+    summary:
+      type: string
+    content_hash:
+      type: string
+      description: SHA-256 over the facts and measurements in a canonical order.
+    updated_at:
+      type: string
+      format: date-time
+    expires_at:
+      type: string
+      format: date-time
+      nullable: true
+      description: When the document is deleted (one year after the incident closed).
+
+Verification:
+  type: object
+  required: [incident_id, verified, computed_hash, document_hash, incident_hash, checked_at]
+  properties:
+    incident_id:
+      type: string
+    verified:
+      type: boolean
+      description: True when all three hashes agree.
+    computed_hash:
+      type: string
+      description: Recomputed now from the evidence document's facts.
+    document_hash:
+      type: string
+      description: Stored in the evidence document (MongoDB).
+    incident_hash:
+      type: string
+      description: Stored on the incident (PostgreSQL).
+    checked_at:
+      type: string
+      format: date-time

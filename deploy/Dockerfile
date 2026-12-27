@@ -20,6 +20,9 @@ RUN --mount=type=cache,target=/go/pkg/mod \
       -tags="no_clickhouse no_libsql no_mssql no_mysql no_sqlite3 no_vertica no_ydb" \
       github.com/pressly/goose/v3/cmd/goose@${GOOSE_VERSION}
 
+# ---- node: JavaScript runtime for API tooling (TypeScript types, contract lint) ----
+FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS node
+
 # ---- dev: toolchain plus project tooling; local development only, never shipped --
 FROM base AS dev
 ARG GOLANGCI_LINT_VERSION=v2.16.0
@@ -32,6 +35,10 @@ RUN go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI
  && go install golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION} \
  && rm -rf /root/.cache/go-build /go/pkg/mod
 COPY --from=goose /out/goose /go/bin/goose
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+ && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 WORKDIR /workspace
 
 # ---- build: static binary for one program --------------------------------------

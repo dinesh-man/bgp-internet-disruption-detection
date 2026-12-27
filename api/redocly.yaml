@@ -1,0 +1,7 @@
+# Contract lint rules (make api-lint).
+extends:
+  - recommended
+rules:
+  operation-4xx-response: error
+  no-server-example.com: off # the only server listed is the local development stack
+  security-defined: off # 7a: every operation is public; scopes are added with authentication

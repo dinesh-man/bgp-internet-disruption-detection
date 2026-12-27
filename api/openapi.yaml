@@ -1,0 +1,51 @@
+openapi: 3.0.3
+info:
+  title: BGP Internet Disruption Detection API
+  version: 1.0.0
+  description: |
+    Read access to the incidents the platform detects — networks losing visibility,
+    possible hijacks and country-level outages — together with the evidence each
+    report is based on.
+
+    **Reports state what BGP shows, never a cause.** Losing visibility in BGP does not
+    by itself prove that users lost connectivity.
+
+    **Pagination** uses opaque cursors: pass `next_cursor` from one page as `cursor`
+    to get the next. A cursor is bound to the filters it was issued for.
+
+    **Caching:** responses carry an `ETag`; send it back in `If-None-Match` to get
+    `304 Not Modified` when nothing changed.
+
+    **Errors** follow RFC 9457 (`application/problem+json`).
+
+    This contract is written in modules (`incidents/`, `evidence/`, `statistics/`) with
+    shared parts in `shared/`; the Go server code and the TypeScript types for user interfaces are
+    generated from it.
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+servers:
+  - url: http://localhost:8000
+    description: Local development stack (make up)
+tags:
+  - name: Incidents
+    description: Network, hijack and country incidents.
+  - name: Evidence
+    description: The evidence behind each incident, and its verification.
+  - name: Statistics
+    description: Aggregated views for dashboards.
+
+# Each module keeps its operations, parameters and schemas in its own folder;
+# rarely changing common parts live in shared/. `make api-generate` bundles
+# everything into openapi.gen.yaml for the code generators and Swagger UI.
+paths:
+  /v1/incidents:
+    $ref: "incidents/paths.yaml#/list"
+  /v1/incidents/{incidentId}:
+    $ref: "incidents/paths.yaml#/incident"
+  /v1/incidents/{incidentId}/evidence:
+    $ref: "evidence/paths.yaml#/evidence"
+  /v1/incidents/{incidentId}/verification:
+    $ref: "evidence/paths.yaml#/verification"
+  /v1/statistics/countries:
+    $ref: "statistics/paths.yaml#/countries"

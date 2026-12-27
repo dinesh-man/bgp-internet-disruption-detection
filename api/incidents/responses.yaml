@@ -1,0 +1,8 @@
+# Incidents module: responses.
+
+NotFound:
+  description: No such incident (`not-found`), or the incident has no evidence document (`no-evidence`).
+  content:
+    application/problem+json:
+      schema:
+        $ref: "../shared/schemas.yaml#/Problem"

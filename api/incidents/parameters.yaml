@@ -1,0 +1,57 @@
+# Incidents module: parameters.
+
+IncidentID:
+  name: incidentId
+  in: path
+  required: true
+  description: Incident ID (deterministic, from kind, subject and start time).
+  schema:
+    type: string
+    pattern: "^[0-9a-f]{32}$"
+  example: 3f1a9c2e7b4d6f8a0c1e3b5d7f9a1c3e
+
+Status:
+  name: status
+  in: query
+  schema:
+    $ref: "schemas.yaml#/IncidentStatus"
+
+Kind:
+  name: kind
+  in: query
+  schema:
+    $ref: "schemas.yaml#/IncidentKind"
+
+Country:
+  name: country
+  in: query
+  description: ISO 3166-1 alpha-2 country code, upper case, e.g. `EG`.
+  schema:
+    type: string
+    pattern: "^[A-Z]{2}$"
+
+ASN:
+  name: asn
+  in: query
+  description: Affected network (autonomous system number), e.g. `8452`.
+  schema:
+    type: integer
+    format: int64
+    minimum: 1
+    maximum: 4294967295
+
+Since:
+  name: since
+  in: query
+  description: Only incidents that started at or after this time (RFC 3339).
+  schema:
+    type: string
+    format: date-time
+
+Until:
+  name: until
+  in: query
+  description: Only incidents that started before this time (RFC 3339).
+  schema:
+    type: string
+    format: date-time

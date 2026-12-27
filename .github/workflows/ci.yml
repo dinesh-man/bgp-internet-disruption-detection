@@ -78,11 +78,32 @@ jobs:
             echo "no contracts at $against yet; nothing to compare"
           fi
 
+  api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.24.0
+
+      - name: Lint the OpenAPI contract
+        run: make api-lint
+
+      - name: Bundled contract, server code and TypeScript types are up to date
+        run: |
+          make api-generate
+          git diff --exit-code -- api/openapi.gen.yaml internal/api/contract api/typescript || (echo "run 'make api-generate' and commit the result" && exit 1)
+
   image:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        service: [ingestor, refdata, normalizer, detector, correlator, replay, migrate]
+        service: [ingestor, refdata, normalizer, detector, correlator, api, replay, migrate]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

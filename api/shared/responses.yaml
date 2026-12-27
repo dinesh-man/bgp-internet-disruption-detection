@@ -1,0 +1,22 @@
+# Shared responses: not modified, invalid request, unexpected error.
+# Used by several modules and rarely changed; change with care (see api/README.md).
+
+NotModified:
+  description: Not modified since the `ETag` given in `If-None-Match`.
+  headers:
+    ETag:
+      $ref: "headers.yaml#/ETag"
+
+BadRequest:
+  description: The request is invalid (for example a malformed parameter or a cursor issued for other filters).
+  content:
+    application/problem+json:
+      schema:
+        $ref: "schemas.yaml#/Problem"
+
+Error:
+  description: Unexpected error.
+  content:
+    application/problem+json:
+      schema:
+        $ref: "schemas.yaml#/Problem"

@@ -112,7 +112,7 @@ Solid arrows show the main data flow through Kafka; dotted arrows show lookups a
 | normalizer | `cmd/normalizer` | `internal/normalizer` | Splits raw messages into one record per prefix, labels network and country |
 | detector | `cmd/detector` | `internal/detector` | Live routing state; flags visibility loss, origin changes and RPKI-invalid routes |
 | correlator | `cmd/correlator` | `internal/correlator` | Groups anomalies into incidents, stores evidence, writes reproducible reports |
-| api *(planned)* | `cmd/api` | `internal/api` | REST and WebSocket access with authentication and RBAC |
+| api | `cmd/api` | `internal/api` | Public read API, contract-first ([OpenAPI](api/README.md), Swagger UI, generated TypeScript types) |
 | notifier *(planned)* | `cmd/notifier` | `internal/notifier` | Webhook delivery of incident updates |
 
 Each program is built into its own container image and scales independently. Services communicate only through Kafka topics with versioned Protobuf contracts. Details: [docs/architecture.md](docs/architecture.md) · [docs/kafka-topics.md](docs/kafka-topics.md) · [docs/data-sources.md](docs/data-sources.md).
@@ -131,7 +131,8 @@ Each program is built into its own container image and scales independently. Ser
 - [x] **Step 5b** — `correlator`: country incidents, evidence documents in MongoDB with content hash and expiry; long-open anomalies confirmed by a new snapshot end as the new normal
 - [x] **Step 6a** — Historical replay and validation: real past events (Egypt 2011, YouTube 2008, Facebook 2021) replayed through an isolated copy of the pipeline and checked for detection and reproducibility (`make replay EVENT=…`, [results](docs/validation.md))
 - [x] **Step 6b** — Detection regression tests on excerpts of real events in CI; the detector fills the gap before Kafka's oldest record from RIPE's 5-minute update files, so it is exact from its first start — *pipeline complete*
-- [ ] **Step 7** — `api` and `notifier`
+- [x] **Step 7a** — Public read API: contract-first OpenAPI with generated Go server and TypeScript types, Swagger UI, cursor pagination, conditional requests, evidence verification ([api.md](docs/api.md))
+- [ ] **Step 7b** — Keycloak (JWT, per-endpoint scopes), transactional outbox, live SSE stream, webhook notifier, asynchronous evidence exports
 - [ ] **Step 8** — Kubernetes deployment: Helm, KEDA autoscaling on consumer lag, observability
 
 ## Repository layout
@@ -168,7 +169,7 @@ make dev-shell         # open a shell inside the dev container
 make help              # list all targets
 ```
 
-Any Go target can be run from the host as `make dev-<target>` (for example `make dev-test`). Health and metrics: ingestor at <http://localhost:8081/metrics>, normalizer at <http://localhost:8082/metrics>, detector at <http://localhost:8083/metrics>, correlator at <http://localhost:8084/metrics> (and `/readyz` on each). Incidents are in the `incidents` schema (DBeaver: `migrator` login); their evidence is in MongoDB on `localhost:27018`, database `evidence` (local root login `root` / `mongo-root-local-only`). The detector's first start downloads the RIS snapshots (~3.4 GB) into a cache volume and takes several minutes; later restarts resume from a checkpoint. After changing a `.proto` file, run `make dev-generate` and commit the generated code. PostgreSQL is reachable from the host on `localhost:5433` (database `bgp`); local passwords are development-only defaults in [deploy/compose.yaml](deploy/compose.yaml) and can be overridden in `deploy/.env`.
+Any Go target can be run from the host as `make dev-<target>` (for example `make dev-test`). **The API and its Swagger UI: <http://localhost:8000/docs>.** Health and metrics: ingestor at <http://localhost:8081/metrics>, normalizer at <http://localhost:8082/metrics>, detector at <http://localhost:8083/metrics>, correlator at <http://localhost:8084/metrics>, api at <http://localhost:8085/metrics> (and `/readyz` on each). Incidents are in the `incidents` schema (DBeaver: `migrator` login); their evidence is in MongoDB on `localhost:27018`, database `evidence` (local root login `root` / `mongo-root-local-only`). The detector's first start downloads the RIS snapshots (~3.4 GB) into a cache volume and takes several minutes; later restarts resume from a checkpoint. After changing a `.proto` file, run `make dev-generate` and commit the generated code. PostgreSQL is reachable from the host on `localhost:5433` (database `bgp`); local passwords are development-only defaults in [deploy/compose.yaml](deploy/compose.yaml) and can be overridden in `deploy/.env`.
 
 ### Live feed and disk usage
 

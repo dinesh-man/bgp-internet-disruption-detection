@@ -1,0 +1,72 @@
+# Incidents module: operations. Each key is one path item, referenced from api/openapi.yaml.
+
+list:
+  get:
+    operationId: ListIncidents
+    tags: [Incidents]
+    summary: List incidents, newest first
+    description: |
+      Incidents ordered by start time, newest first. Filters combine with AND.
+      Results are paged with a cursor: the position after the last item returned,
+      so pages stay consistent while new incidents arrive and every page is equally
+      fast however deep it is.
+    parameters:
+      - $ref: "parameters.yaml#/Status"
+      - $ref: "parameters.yaml#/Kind"
+      - $ref: "parameters.yaml#/Country"
+      - $ref: "parameters.yaml#/ASN"
+      - $ref: "parameters.yaml#/Since"
+      - $ref: "parameters.yaml#/Until"
+      - $ref: "../shared/parameters.yaml#/Cursor"
+      - $ref: "../shared/parameters.yaml#/Limit"
+      - $ref: "../shared/parameters.yaml#/IfNoneMatch"
+    responses:
+      "200":
+        description: A page of incidents.
+        headers:
+          ETag:
+            $ref: "../shared/headers.yaml#/ETag"
+          Link:
+            description: 'RFC 8288 link to the next page, `<...>; rel="next"`, when there is one.'
+            schema:
+              type: string
+        content:
+          application/json:
+            schema:
+              $ref: "schemas.yaml#/IncidentPage"
+      "304":
+        $ref: "../shared/responses.yaml#/NotModified"
+      "400":
+        $ref: "../shared/responses.yaml#/BadRequest"
+      default:
+        $ref: "../shared/responses.yaml#/Error"
+
+incident:
+  get:
+    operationId: GetIncident
+    tags: [Incidents]
+    summary: Get one incident with its prefix timeline
+    description: |
+      The incident, every prefix that took part with its own times and peer counts,
+      and, for a country incident, its member network incidents.
+    parameters:
+      - $ref: "parameters.yaml#/IncidentID"
+      - $ref: "../shared/parameters.yaml#/IfNoneMatch"
+    responses:
+      "200":
+        description: The incident.
+        headers:
+          ETag:
+            $ref: "../shared/headers.yaml#/ETag"
+        content:
+          application/json:
+            schema:
+              $ref: "schemas.yaml#/IncidentDetail"
+      "304":
+        $ref: "../shared/responses.yaml#/NotModified"
+      "400":
+        $ref: "../shared/responses.yaml#/BadRequest"
+      "404":
+        $ref: "responses.yaml#/NotFound"
+      default:
+        $ref: "../shared/responses.yaml#/Error"

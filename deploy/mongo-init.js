@@ -4,20 +4,25 @@
 //   databases         evidence (live), evidence_replay (historical replays),
 //                     evidence_test (integration tests, local only)
 //   user correlator   readWrite on those databases
+//   user api          read-only on those databases
 //   collection        incidents: one evidence document per incident, validated
 //   indexes           TTL on expires_at (evidence expires after the retention period),
 //                     plus lookups by network, country and status
-const password = process.env.CORRELATOR_MONGO_PASSWORD;
-if (!password) throw new Error("CORRELATOR_MONGO_PASSWORD is not set");
-
 const databases = ["evidence", "evidence_replay", "evidence_test"];
 const users = db.getSiblingDB("evidence");
-const roles = databases.map((name) => ({ role: "readWrite", db: name }));
-if (users.getUser("correlator")) {
-  users.updateUser("correlator", { pwd: password, roles: roles });
-} else {
-  users.createUser({ user: "correlator", pwd: password, roles: roles });
+
+function ensureUser(name, passwordVariable, role) {
+  const password = process.env[passwordVariable];
+  if (!password) throw new Error(passwordVariable + " is not set");
+  const roles = databases.map((db) => ({ role: role, db: db }));
+  if (users.getUser(name)) {
+    users.updateUser(name, { pwd: password, roles: roles });
+  } else {
+    users.createUser({ user: name, pwd: password, roles: roles });
+  }
 }
+ensureUser("correlator", "CORRELATOR_MONGO_PASSWORD", "readWrite");
+ensureUser("api", "API_MONGO_PASSWORD", "read");
 
 // Required fields and types; documents may carry more (the evidence can grow new kinds).
 const validator = {

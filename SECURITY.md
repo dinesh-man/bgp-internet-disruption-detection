@@ -38,7 +38,7 @@ In Kubernetes the same rules apply through the pod security context: `runAsNonRo
 
 | Control | Implementation |
 |---|---|
-| Least privilege | One login per service, plus a separate `migrator` login that alone owns the database and applies schema changes (as a deployment step, not at service start-up). Service logins can only read and write rows: `refdata` may select, insert and delete in the `refdata` schema but cannot create, alter or drop tables; `normalizer` belongs to the read-only `refdata_reader` role; `detector` may only select, insert and update its checkpoints; `correlator` may read reference data and read and write rows in the `incidents` schema only. Services never use the superuser. Integration tests verify these denials |
+| Least privilege | One login per service, plus a separate `migrator` login that alone owns the database and applies schema changes (as a deployment step, not at service start-up). Service logins can only read and write rows: `refdata` may select, insert and delete in the `refdata` schema but cannot create, alter or drop tables; `normalizer` belongs to the read-only `refdata_reader` role; `detector` may only select, insert and update its checkpoints; `correlator` may read reference data and read and write rows in the `incidents` schema only; `api` may only read the `incidents` schema. Services never use the superuser. Integration tests verify these denials |
 | No public access | `CONNECT` is revoked from `PUBLIC`; only the service roles may connect |
 | Credentials | Passwords come from environment variables (local development values are clearly marked and overridable; Kubernetes Secrets in production) and are never logged — connection errors omit the URL |
 | PostgreSQL container | Runs as the image's non-root `postgres` user with a read-only filesystem, all capabilities dropped and `no-new-privileges` |
@@ -51,8 +51,21 @@ In Kubernetes the same rules apply through the pod security context: `runAsNonRo
 | Routinator container | Runs as the image's non-root user with a read-only filesystem, all capabilities dropped and `no-new-privileges`; writable only on its cache volume and `/tmp`; serves HTTP inside the compose network only (no published port) |
 | Validator unavailable | The detector never blocks on RPKI: until validated data is available, origins are reported as RPKI `UNKNOWN`; a failed refresh keeps the previous data |
 | MongoDB container | Runs as the image's non-root `mongodb` user with a read-only filesystem (data on a volume, `/tmp` in memory), all capabilities dropped and `no-new-privileges`; authentication on; image pinned by digest |
-| MongoDB users | The root login is used only by the idempotent `mongo-init` setup job; the correlator has its own user with `readWrite` on the evidence databases only (`evidence`, `evidence_replay`, and `evidence_test` locally); connection errors omit the URI |
+| MongoDB users | The root login is used only by the idempotent `mongo-init` setup job; the correlator has its own user with `readWrite` on the evidence databases only (`evidence`, `evidence_replay`, and `evidence_test` locally), the API one with `read` only; connection errors omit the URI |
 | Evidence integrity | Documents are validated by a JSON schema, and each carries a SHA-256 content hash that is also stored with the incident in PostgreSQL, so tampering or drift between the two stores is detectable |
+
+### Public API
+
+| Control | Implementation |
+|---|---|
+| Read-only | Every endpoint reads; the API's PostgreSQL and MongoDB logins cannot write (integration tests verify the denials), so the API cannot alter what the pipeline produced |
+| Input validation | Every request is validated against its operation in the OpenAPI contract (types, patterns, ranges, enums) before reaching a handler; cursors are opaque, bound to their filters and decoded defensively; IDs must match the incident ID pattern |
+| Authentication and authorization | Permissions are declared per operation in the contract (OAuth 2.0 scopes) and enforced by the router before validation and the handler: bearer tokens (OpenID Connect, Keycloak) verified locally — signature against the provider's cached keys, issuer, audience, expiry — then the operation's scopes checked; 401/403 as problem details. The API refuses to start if a protected operation has no verifier configured, or a handler and the contract disagree. Reads stay public |
+| Queries | Parameterised SQL only; filters are fixed columns, never caller-supplied SQL; every request has a deadline (`REQUEST_TIMEOUT`) |
+| Errors | RFC 9457 problem details with a request ID; internal errors are logged, never returned |
+| Browser security | CORS limited to `CORS_ORIGINS`; `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Content-Security-Policy: default-src 'none'` on API responses; Swagger UI is served from the binary (no CDN) under a policy that allows only its own scripts |
+| Exposure | Health and metrics on a separate internal port; incoming `X-Request-ID` values are accepted only if well-formed |
+| Rate limiting | At the network edge (ingress), not in the application |
 
 ### Historical replays
 
@@ -76,5 +89,4 @@ In Kubernetes the same rules apply through the pod security context: `runAsNonRo
 | Area | Control | When |
 |---|---|---|
 | Kafka | TLS, SASL authentication, per-service ACLs | Kubernetes deployment (Step 8) |
-| Databases | Per-service logins for incidents and API data (reference data is already in place, see above) | correlator and API steps |
-| API | OAuth 2.0 / JWT, role-based access control, rate limiting | API step |
+| API | Keycloak deployment (realm, clients, roles as bundles of scopes) and the first protected endpoints (exports, webhooks) with ownership by token subject | Step 7b |

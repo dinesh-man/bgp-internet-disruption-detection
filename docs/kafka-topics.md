@@ -25,7 +25,7 @@ flowchart LR
 | `routing.dlq` | normalizer (and later others) | operators / reprocessing | original key | Original bytes + error headers | 7 days | **Live** |
 | `routing.anomalies` | detector | correlator | origin ASN | Protobuf `routing.v1.Anomaly` ([contract](../proto/routing/v1/anomaly.proto)) — start or end of a visibility loss, origin change or sub-prefix origin for one prefix, with evidence; keyed by the affected (expected) origin | 7 days | **Live** |
 | `routing.network-sizes` | detector | correlator | `<asn>/<detector partition>`, placed in the partition of `<asn>` | Protobuf `routing.v1.NetworkSize` ([contract](../proto/routing/v1/network_size.proto)) — how many prefixes a network normally originates, per detector partition | **Compacted**: latest value per key, kept indefinitely | **Live** |
-| `incidents.events` | api (transactional outbox) | notifier | incident ID | Protobuf `incident.v1.IncidentEvent` | 7 days | Step 7 |
+| `incidents.events` | correlator (transactional outbox) | api (live stream), notifier | incident ID | Protobuf `incident.v1.IncidentEvent` | 7 days | Step 7b |
 
 ### `routing.network-sizes`: a table on a topic
 

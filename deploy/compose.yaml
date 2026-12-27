@@ -37,6 +37,8 @@ services:
       POSTGRES_TEST_DETECTOR_URL: postgres://detector:${DETECTOR_DB_PASSWORD:-detector-local-only}@postgres:5432/bgp_test?sslmode=disable
       POSTGRES_TEST_CORRELATOR_URL: postgres://correlator:${CORRELATOR_DB_PASSWORD:-correlator-local-only}@postgres:5432/bgp_test?sslmode=disable
       MONGO_TEST_URL: mongodb://correlator:${CORRELATOR_MONGO_PASSWORD:-correlator-mongo-local-only}@mongo:27017/evidence_test?authSource=evidence
+      POSTGRES_TEST_API_URL: postgres://api:${API_DB_PASSWORD:-api-local-only}@postgres:5432/bgp_test?sslmode=disable
+      MONGO_TEST_API_URL: mongodb://api:${API_MONGO_PASSWORD:-api-mongo-local-only}@mongo:27017/evidence_test?authSource=evidence
     volumes:
       - ..:/workspace
       - go-mod-cache:/go/pkg/mod
@@ -168,6 +170,7 @@ services:
       NORMALIZER_DB_PASSWORD: ${NORMALIZER_DB_PASSWORD:-normalizer-local-only}
       DETECTOR_DB_PASSWORD: ${DETECTOR_DB_PASSWORD:-detector-local-only}
       CORRELATOR_DB_PASSWORD: ${CORRELATOR_DB_PASSWORD:-correlator-local-only}
+      API_DB_PASSWORD: ${API_DB_PASSWORD:-api-local-only}
     volumes:
       - ./postgres-logins.sh:/postgres-logins.sh:ro
 
@@ -347,6 +350,7 @@ services:
     environment:
       MONGO_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-mongo-root-local-only}
       CORRELATOR_MONGO_PASSWORD: ${CORRELATOR_MONGO_PASSWORD:-correlator-mongo-local-only}
+      API_MONGO_PASSWORD: ${API_MONGO_PASSWORD:-api-mongo-local-only}
     volumes:
       - ./mongo-init.js:/mongo-init.js:ro
 
@@ -372,6 +376,35 @@ services:
       GOMEMLIMIT: 320MiB       # Go GC target, below the 384M container limit
     ports:
       - "8084:8080"            # health and metrics: http://localhost:8084/metrics
+
+  # Public read API (OpenAPI contract: api/openapi.yaml; Swagger UI: /docs). Reads
+  # incidents from PostgreSQL and evidence from MongoDB with read-only logins.
+  api:
+    <<: *go-service
+    build:
+      <<: *go-build
+      args:
+        SERVICE: api
+    image: bgp-disruption/api:local
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      mongo-init:
+        condition: service_completed_successfully
+    environment:
+      POSTGRES_URL: postgres://api:${API_DB_PASSWORD:-api-local-only}@postgres:5432/bgp?sslmode=disable
+      MONGO_URL: mongodb://api:${API_MONGO_PASSWORD:-api-mongo-local-only}@mongo:27017/evidence?authSource=evidence
+      PUBLIC_BASE_URL: http://localhost:8000
+      LOG_LEVEL: info
+      GOMEMLIMIT: 100MiB
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 128M
+    ports:
+      - "8000:8000"            # the API: http://localhost:8000/docs
+      - "8085:8080"            # health and metrics: http://localhost:8085/metrics
 
   # ---- Historical replay (make replay EVENT=...): profile "replay" only ----
   # The same images as the live pipeline, a second time, on replay topics and the

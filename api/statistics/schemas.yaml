@@ -1,0 +1,38 @@
+# Statistics module: schemas.
+
+CountryCount:
+  type: object
+  required: [country, started, open, by_kind]
+  properties:
+    country:
+      type: string
+      example: EG
+    started:
+      type: integer
+      format: int32
+      description: Incidents that started within the window.
+    open:
+      type: integer
+      format: int32
+      description: Of those, still open.
+    by_kind:
+      type: object
+      description: Started incidents per kind.
+      additionalProperties:
+        type: integer
+        format: int32
+
+CountryStatistics:
+  type: object
+  required: [window, generated_at, countries]
+  properties:
+    window:
+      type: string
+      example: 24h
+    generated_at:
+      type: string
+      format: date-time
+    countries:
+      type: array
+      items:
+        $ref: "#/CountryCount"

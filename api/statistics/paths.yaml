@@ -1,0 +1,39 @@
+# Statistics module: operations. Each key is one path item, referenced from api/openapi.yaml.
+
+countries:
+  get:
+    operationId: GetCountryStatistics
+    tags: [Statistics]
+    summary: Incidents per country
+    description: |
+      For each country, the incidents that started within the window, by kind,
+      and how many are open now. Computed at most every 30 seconds.
+    parameters:
+      - name: window
+        in: query
+        description: How far back to count.
+        schema:
+          type: string
+          enum: [1h, 24h, 7d, 30d]
+          default: 24h
+      - $ref: "../shared/parameters.yaml#/IfNoneMatch"
+    responses:
+      "200":
+        description: Counts per country, most incidents first.
+        headers:
+          ETag:
+            $ref: "../shared/headers.yaml#/ETag"
+          Cache-Control:
+            description: "`public, max-age=30`."
+            schema:
+              type: string
+        content:
+          application/json:
+            schema:
+              $ref: "schemas.yaml#/CountryStatistics"
+      "304":
+        $ref: "../shared/responses.yaml#/NotModified"
+      "400":
+        $ref: "../shared/responses.yaml#/BadRequest"
+      default:
+        $ref: "../shared/responses.yaml#/Error"

@@ -1,0 +1,28 @@
+# Shared request parameters: pagination and conditional requests.
+# Used by several modules and rarely changed; change with care (see api/README.md).
+
+Cursor:
+  name: cursor
+  in: query
+  description: "`next_cursor` of the previous page."
+  schema:
+    type: string
+    maxLength: 512
+
+Limit:
+  name: limit
+  in: query
+  description: Page size.
+  schema:
+    type: integer
+    format: int32
+    minimum: 1
+    maximum: 200
+    default: 50
+
+IfNoneMatch:
+  name: If-None-Match
+  in: header
+  description: An `ETag` from an earlier response; `304 Not Modified` if unchanged.
+  schema:
+    type: string

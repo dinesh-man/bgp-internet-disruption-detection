@@ -1,0 +1,7 @@
+# Shared response headers.
+# Used by several modules and rarely changed; change with care (see api/README.md).
+
+ETag:
+  description: Version of the representation, for `If-None-Match`.
+  schema:
+    type: string

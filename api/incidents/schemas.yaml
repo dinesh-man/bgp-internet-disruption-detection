@@ -1,0 +1,154 @@
+# Incidents module: schemas.
+
+IncidentKind:
+  type: string
+  description: |
+    - `visibility_loss`: a network's prefixes stopped being seen by most of the Internet.
+    - `possible_hijack`: another network announced a network's prefixes, or pieces of them.
+    - `country_visibility_loss`: several networks of one country lost visibility at about the same time.
+  enum: [visibility_loss, possible_hijack, country_visibility_loss]
+
+IncidentStatus:
+  type: string
+  description: "`closed` once every prefix has recovered and stayed so for the quiet period."
+  enum: [open, closed]
+
+IncidentSummary:
+  type: object
+  required: [id, kind, status, started_at, affected_prefixes, current_prefixes, peak_prefixes, summary, warming_up]
+  properties:
+    id:
+      type: string
+      example: 3f1a9c2e7b4d6f8a0c1e3b5d7f9a1c3e
+    kind:
+      $ref: "#/IncidentKind"
+    status:
+      $ref: "#/IncidentStatus"
+    network:
+      description: The affected network; absent for country incidents.
+      allOf:
+        - $ref: "../shared/schemas.yaml#/Network"
+    new_origin:
+      description: "`possible_hijack`: the network announcing the prefixes."
+      allOf:
+        - $ref: "../shared/schemas.yaml#/Network"
+    country:
+      type: string
+      nullable: true
+      description: The country of a country incident, or the affected network's registered country.
+      example: EG
+    started_at:
+      type: string
+      format: date-time
+      description: When the incident's rule first held.
+    ended_at:
+      type: string
+      format: date-time
+      nullable: true
+    network_prefixes:
+      type: integer
+      format: int32
+      nullable: true
+      description: How many prefixes the network (or the country's networks) normally announce; null if unknown.
+    affected_prefixes:
+      type: integer
+      format: int32
+      description: Prefixes that took part so far.
+    current_prefixes:
+      type: integer
+      format: int32
+      description: Prefixes affected right now.
+    peak_prefixes:
+      type: integer
+      format: int32
+      description: Most prefixes affected at the same time.
+    networks:
+      type: integer
+      format: int32
+      nullable: true
+      description: Country incidents only — member networks.
+    warming_up:
+      type: boolean
+      description: Detected while the detector's state was not yet exact; lower confidence.
+    summary:
+      type: string
+      description: Plain-language report. It states what BGP shows, never a cause.
+    evidence_hash:
+      type: string
+      nullable: true
+      description: SHA-256 content hash of the evidence document.
+
+IncidentPage:
+  type: object
+  required: [items]
+  properties:
+    items:
+      type: array
+      items:
+        $ref: "#/IncidentSummary"
+    next_cursor:
+      type: string
+      nullable: true
+      description: Pass as `cursor` for the next page; null on the last page.
+
+PrefixEvent:
+  type: object
+  description: One prefix-level anomaly that is part of an incident.
+  required: [anomaly_id, prefix, kind, started_at]
+  properties:
+    anomaly_id:
+      type: string
+    prefix:
+      type: string
+      example: 41.33.0.0/16
+    kind:
+      type: string
+      enum: [visibility_loss, origin_change, subprefix_origin]
+    new_origin:
+      type: integer
+      format: int64
+      nullable: true
+    started_at:
+      type: string
+      format: date-time
+    ended_at:
+      type: string
+      format: date-time
+      nullable: true
+    resolution:
+      type: string
+      nullable: true
+      enum: [recovered, new_normal]
+      description: "`new_normal`: still unchanged after a day and confirmed by the newest snapshot."
+    baseline_peers:
+      type: integer
+      format: int32
+      nullable: true
+      description: Full-table peers that normally see the prefix.
+    visible_peers:
+      type: integer
+      format: int32
+      nullable: true
+    rpki:
+      type: string
+      nullable: true
+      enum: [valid, invalid, not_found, unknown]
+
+IncidentDetail:
+  allOf:
+    - $ref: "#/IncidentSummary"
+    - type: object
+      required: [updated_at, prefixes, members]
+      properties:
+        updated_at:
+          type: string
+          format: date-time
+        prefixes:
+          type: array
+          items:
+            $ref: "#/PrefixEvent"
+        members:
+          type: array
+          description: Country incidents only — the member network incidents.
+          items:
+            $ref: "#/IncidentSummary"

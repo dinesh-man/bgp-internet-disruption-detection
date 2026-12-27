@@ -1,0 +1,65 @@
+# Evidence module: operations. Each key is one path item, referenced from api/openapi.yaml.
+# Evidence belongs to an incident, so it uses the incident ID parameter and not-found response.
+
+evidence:
+  get:
+    operationId: GetIncidentEvidence
+    tags: [Evidence]
+    summary: Get the evidence document of an incident
+    description: |
+      Everything the report is based on: the rules it was decided with, every
+      prefix with its measurements, member networks, the incident's timeline and
+      the SHA-256 content hash over the facts. Replaying the same routing data
+      reproduces the same hash.
+    parameters:
+      - $ref: "../incidents/parameters.yaml#/IncidentID"
+      - $ref: "../shared/parameters.yaml#/IfNoneMatch"
+    responses:
+      "200":
+        description: The evidence document.
+        headers:
+          ETag:
+            $ref: "../shared/headers.yaml#/ETag"
+        content:
+          application/json:
+            schema:
+              $ref: "schemas.yaml#/Evidence"
+      "304":
+        $ref: "../shared/responses.yaml#/NotModified"
+      "400":
+        $ref: "../shared/responses.yaml#/BadRequest"
+      "404":
+        $ref: "../incidents/responses.yaml#/NotFound"
+      default:
+        $ref: "../shared/responses.yaml#/Error"
+
+verification:
+  get:
+    operationId: VerifyIncidentEvidence
+    tags: [Evidence]
+    summary: Verify an incident's evidence
+    description: |
+      Recomputes the content hash from the evidence document in MongoDB and
+      compares it with the hash stored in the document and with the hash stored
+      on the incident in PostgreSQL. All three agree unless the evidence was
+      altered or the two stores drifted apart.
+    parameters:
+      - $ref: "../incidents/parameters.yaml#/IncidentID"
+    responses:
+      "200":
+        description: The verification result (also when verification fails).
+        headers:
+          Cache-Control:
+            description: Always `no-store`; the check is run on every request.
+            schema:
+              type: string
+        content:
+          application/json:
+            schema:
+              $ref: "schemas.yaml#/Verification"
+      "400":
+        $ref: "../shared/responses.yaml#/BadRequest"
+      "404":
+        $ref: "../incidents/responses.yaml#/NotFound"
+      default:
+        $ref: "../shared/responses.yaml#/Error"

@@ -1,0 +1,47 @@
+# Shared schemas: problem details (RFC 9457) and networks.
+# Used by several modules and rarely changed; change with care (see api/README.md).
+
+Network:
+  type: object
+  description: An autonomous system (network) with its registered details.
+  required: [asn, name]
+  properties:
+    asn:
+      type: integer
+      format: int64
+      example: 8452
+    name:
+      type: string
+      description: Registered name; empty if unknown.
+      example: TE-AS
+    country:
+      type: string
+      nullable: true
+      description: Registered country (ISO 3166-1 alpha-2).
+      example: EG
+
+Problem:
+  type: object
+  description: RFC 9457 problem details.
+  required: [type, title, status]
+  properties:
+    type:
+      type: string
+      description: URI identifying the problem type.
+      example: https://github.com/dinesh-man/bgp-internet-disruption-detection/blob/main/docs/api.md#invalid-parameter
+    title:
+      type: string
+      example: Invalid parameter
+    status:
+      type: integer
+      format: int32
+      example: 400
+    detail:
+      type: string
+      example: "limit: number must be at most 200"
+    instance:
+      type: string
+      description: The request path.
+    request_id:
+      type: string
+      description: Also returned in the X-Request-ID header; quote it when reporting a problem.
