@@ -2,11 +2,11 @@
 
 **Making Internet disruptions visible, explainable, and verifiable.**
 
-BGP (Border Gateway Protocol) is the system that helps networks around the world find routes to one another across the Internet. When these routes are disrupted, misconfigured or maliciously manipulated, entire networks and Internet services can become unreachable.
+**BGP Internet Disruption Detection** is an open-source platform that monitors global BGP routing changes **in real time** to identify network outages, suspicious route announcements and possible Internet disruptions. It analyses how networks announce their IP address ranges, detects unusual changes, and combines routing evidence with reference data to build reproducible incident reports. Each report identifies what still needs to be verified through independent connectivity measurements.
 
-**BGP Internet Disruption Detection** is an open-source platform that monitors global BGP routing changes to identify network outages, suspicious route announcements and possible Internet disruptions. It analyses how networks announce their IP address ranges, detects unusual changes, and combines routing evidence with reference data to build reproducible incident reports. Each report identifies what still needs to be verified through independent connectivity measurements.
+**BGP (Border Gateway Protocol)** is the protocol that helps networks around the world find routes to one another across the Internet. When these routes are disrupted, misconfigured or maliciously manipulated, entire networks and Internet services can become unreachable.
 
-The goal is simple: **understand what happened, which networks were affected, when it happened, and what the available evidence can actually prove.**
+***Each report explains what changed, when it happened, which networks were affected, the geographical scope of the disruption and what the available evidence can actually establish.***
 
 In a [local run](docs/architecture.md#the-detector), one detector tracked **1.56 million IP address ranges** across 617 routing peers. [Historical validation](#historical-validation) included approximately **140 million routing messages** from the 2021 Facebook outage. Repeating all three scenarios reproduced **585 incident records** with matching evidence hashes.
 
