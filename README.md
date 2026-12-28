@@ -1,58 +1,137 @@
 # BGP Internet Disruption Detection
 
-> An open-source, evidence-first Internet disruption detection platform. It processes the global BGP routing stream in real time to detect candidate disruptions — visibility loss, origin changes and RPKI-invalid announcements — for networks and countries, and turns them into explainable, reproducible incident reports that separate what the evidence establishes from what it does not.
+**Making Internet disruptions visible, explainable, and verifiable.**
+
+BGP (Border Gateway Protocol) is the system that helps networks around the world find routes to one another across the Internet. When these routes are disrupted, misconfigured or maliciously manipulated, entire networks and Internet services can become unreachable.
+
+**BGP Internet Disruption Detection** is an open-source platform that monitors global BGP routing changes to identify network outages, suspicious route announcements and possible Internet disruptions. It analyses how networks announce their IP address ranges, detects unusual changes, and combines routing evidence with reference data to build reproducible incident reports. Each report identifies what still needs to be verified through independent connectivity measurements.
+
+The goal is simple: **understand what happened, which networks were affected, when it happened, and what the available evidence can actually prove.**
+
+In a [local run](docs/architecture.md#the-detector), one detector tracked **1.56 million IP address ranges** across 617 routing peers. [Historical validation](#historical-validation) included approximately **140 million routing messages** from the 2021 Facebook outage. Repeating all three scenarios reproduced **585 incident records** with matching evidence hashes.
+
+New to BGP? **[docs/concepts.md](docs/concepts.md)** explains it with the example of a home user on an Airtel fibre connection.
 
 [![ci](https://github.com/dinesh-man/bgp-internet-disruption-detection/actions/workflows/ci.yml/badge.svg)](https://github.com/dinesh-man/bgp-internet-disruption-detection/actions/workflows/ci.yml)
 
-**Status:** the detection pipeline, the API and passwordless identity are complete and run locally with one command (`make up`), validated on real historical events; deployment to Kubernetes and the remaining features are listed under [Future work](#future-work).
+**Technology Stack:** Go · Apache Kafka · PostgreSQL · MongoDB · Protocol Buffers · OpenAPI · Keycloak · Docker · Prometheus · GitHub Actions
+
+<details>
+<summary>Explore how the platform uses each technology</summary>
+
+| Category | Technologies | Purpose |
+|---|---|---|
+| Language | Go | Process routing updates concurrently and serve the REST API |
+| Event streaming | Apache Kafka, Protocol Buffers | Exchange versioned events between services and preserve ordering within each partition |
+| Data storage | PostgreSQL, MongoDB | Store incidents and detector checkpoints in PostgreSQL, and evidence documents and export chunks in MongoDB |
+| API development | OpenAPI, Swagger UI, Go `net/http` | Define the API contract, validate requests and let readers try endpoints in the browser |
+| Identity and access | Keycloak, OAuth 2.0, OpenID Connect, WebAuthn, JWT | Authenticate people with passkeys and scripts with signed assertions, then enforce permissions per endpoint |
+| Containerisation | Docker, Docker Compose, Distroless | Run the full stack locally and package services in minimal container images |
+| Observability | Prometheus metrics, structured logging | Track throughput and processing latency, and diagnose service failures |
+| CI and security | GitHub Actions, Trivy, govulncheck, golangci-lint | Run tests, lint Go code and scan dependencies and container images for vulnerabilities |
+| Testing | Go testing, race detector, fuzz tests, integration tests | Detect data races, exercise parsers with unexpected input and verify behaviour against real databases |
+| Networking | BGP, RPKI, MRT, RIPE RIS | Analyse live routing changes, validate route origins and replay historical incidents |
+
+</details>
 
 ---
 
-## Why this exists
+## Table of contents
 
-When an ISP, a region or a whole country suddenly loses Internet connectivity, people lose access to emergency information, payments, healthcare, education and each other. During conflicts and political crises, disruptions can also hide what is happening. Access Now's #KeepItOn coalition documented **at least 313 Internet shutdowns in 52 countries in 2025** — a new record ([source](https://www.accessnow.org/press-release/rising-and-resisting-in-the-darkness-internet-shutdowns-in-2025/)). Accidental routing failures matter too: in October 2021 a routing withdrawal took Facebook, Instagram and WhatsApp offline worldwide for about six hours ([Meta engineering report](https://engineering.fb.com/2021/10/05/networking-traffic/outage-details/)).
+| Section | What you'll find |
+|---|---|
+| [Why this project matters](#why-this-project-matters) | The real-world problem and motivation |
+| [What it does](#what-it-does) | Detection capabilities and evidence classification |
+| [Historical validation](#historical-validation) | Testing against documented Internet incidents |
+| [How it works](#how-it-works) | Architecture, data flow and service responsibilities |
+| [API](#api) | REST API, authentication and Swagger UI |
+| [Local development](#local-development) | Run the complete stack using Docker Desktop |
+| [Existing tools](#existing-tools) | How this project relates to existing platforms |
+| [Engineering and security](#engineering-and-security) | Testing, reliability and security practices |
+| [Technical Documentation](#technical-documentation) | Architecture, API, data sources, ADRs and benchmarks |
+| [Project structure](#project-structure) | Repository organisation |
+| [Data attribution](#data-attribution) | External data sources and usage |
+| [License](#license) | Apache License 2.0 |
 
-For an end user, a routing mistake, an infrastructure failure and a deliberate shutdown all look the same: *the Internet stopped working*. Telling them apart — quickly, independently and verifiably — requires evidence. That is the problem this project addresses:
+---
 
-> When connectivity suddenly drops for a network or a country, **what happened at the routing level, which networks are affected, since when, how confident are we, and what does the evidence *not* establish?**
+## Why this project matters
 
-New to BGP? Start with **[docs/concepts.md](docs/concepts.md)** — it explains everything using the example of a home user on an Airtel fibre connection.
+When a service goes offline, a researcher or network operator needs to know whether the routes to it disappeared, changed unexpectedly or stayed intact. Each finding points to a different next step.
+
+[Access Now](https://www.accessnow.org/press-release/rising-and-resisting-in-the-darkness-internet-shutdowns-in-2025/) documented **at least 313 Internet shutdowns in 52 countries in 2025**. The following incidents illustrate why routing evidence matters and where it falls short.
+
+| Incident | What happened |
+|---|---|
+| [Softaculous, August 2026](https://www.kentik.com/blog/latest-bgp-hijack-targets-hosting-software-vendor/) | A forged routing path diverted traffic while still naming the expected network as the origin. [Virtualizor](https://www.virtualizor.com/blog/security-incident-bgp-hijacking/) reported that a small number of servers installed a malicious update. |
+| [Iran, February to May 2026](https://blog.cloudflare.com/iran-internet-partially-restored-may-2026/) | Cloudflare measured traffic from Iran at well below 1% of normal. A traffic drop of that scale need not produce an equivalent change in advertised routes. |
+| [Facebook, October 2021](https://engineering.fb.com/2021/10/05/networking-traffic/outage-details/) | A configuration change led to the withdrawal of routes to Facebook's DNS servers. The platform reproduced this loss of visibility in a historical replay. |
+
+In its first six days of live monitoring (22 to 27 December 2026), the platform flagged **464 network visibility losses and 50 possible hijacks**. These are routing observations for investigation, not confirmed outages or attacks.
+
+[↑ Back to top](#bgp-internet-disruption-detection)
 
 ## What it does
 
-1. **Listens** to the live global BGP routing stream from RIPE NCC's Routing Information Service (≈2,400 messages/second measured).
-2. **Keeps a live picture** of which networks can reach which address blocks, starting from a full routing snapshot.
-3. **Detects** candidate disruptions: sudden visibility loss, unexpected origin changes (possible hijacks) and RPKI-invalid announcements.
-4. **Correlates** them into incidents per network and per country, compared with normal behaviour.
-5. **Reports** each incident with its evidence, the exact public data it was derived from, and an explicit evidence status:
+The platform starts with a snapshot of Internet routes and follows live updates from RIPE NCC's Routing Information Service. It tracks which networks advertise each IP address range, also called a *prefix*.
+
+It flags sudden losses of visibility, announcements from unexpected networks and announcements that fail Resource Public Key Infrastructure (RPKI) checks. These checks tell us whether a network is authorised to originate a route, not whether the entire path is genuine.
+
+The platform compares changes with each network's normal behaviour, groups related observations by network and country, and records the public data behind each finding.
+
+### Example incident: Egypt, 27 January 2011
+
+| Finding | Historical replay result |
+|---|---|
+| First sign of widespread routing loss | 22:13 UTC |
+| Networks affected | 20 registered in Egypt |
+| IP address ranges that lost visibility | 2,435 of 2,796 normally announced (87%) |
+| Cause and impact on users | Not established by routing data alone |
+| Repeatability | A second replay produced the same evidence hash |
+
+<details>
+<summary>Read an excerpt from the generated incident report</summary>
+
+> *"20 networks registered in EG lost visibility at about the same time, their incidents beginning within 22m31s of each other, from 2011-01-27 22:13 UTC. Together they lost visibility of 2435 prefixes, 87% of the 2796 the country's networks normally announce. … Cause not established; BGP visibility alone does not prove that users lost connectivity."*
+
+</details>
+
+### How to read the evidence
 
 | Evidence status | Meaning | Example |
 |---|---|---|
 | **Observed** | Seen directly in routing data | "400 prefixes withdrawn, seen by 298 of 310 peers" |
 | **Assessed** | Derived using reference data | "Network registered in India; announcement is RPKI-invalid" |
-| **Requires corroboration** | Needs non-routing evidence | "Whether traffic actually stopped" |
+| **Requires corroboration** | Needs evidence beyond routing | "Whether traffic actually stopped" |
 | **Not established** | Never claimed automatically | "Cause or intent, e.g. government-ordered" |
 
-Every report is **reproducible**: anyone can replay the same public RIPE archive files and get the same result.
+**Detection limits:** Blocking inside an ISP can leave routes unchanged. A forged path that preserves the expected origin can evade origin checks. The platform does not infer intent or identify an attacker from BGP data.
 
-### What it deliberately does not do
+[↑ Back to top](#bgp-internet-disruption-detection)
 
-- Prove intent or attribute a shutdown to an actor.
-- Detect local outages (a cut fibre in one street) or blocking inside an ISP that leaves routes untouched — these are invisible to BGP and are stated as limitations.
-- Mitigate routing incidents or replace official sources and established platforms.
+## Historical validation
 
-## How it fits with existing tools
+The validation process replays public RIPE archives through an isolated copy of the pipeline and compares the findings with independently documented events. A second run checks that the same input produces identical incident records and SHA-256 evidence hashes.
 
-| Tool | What it does | Relationship to this project |
-|---|---|---|
-| [RIPE RIS](https://www.ripe.net/analyse/internet-measurements/routing-information-service-ris/) | Collects global routing data | Primary data source |
-| [BGPalerter](https://github.com/nttgin/BGPalerter), [ARTEMIS](https://github.com/FORTH-ICS-INSPIRE/artemis) | Let network operators monitor *their own* prefixes | Not competing; hijack and RPKI checks are used here only as supporting evidence |
-| [IODA](https://ioda.inetintel.cc.gatech.edu/) | Multi-signal outage detection and dashboards | Closest overlap; planned as an independent corroboration source |
-| [Cloudflare Radar](https://radar.cloudflare.com/) | Traffic-based outage reporting | Optional future corroboration (CC BY-NC data licence) |
-| [OONI](https://ooni.org/) | Website and app blocking measurements | Covers what BGP cannot see; future work |
-| [Access Now #KeepItOn](https://www.accessnow.org/keepiton/) | Documents shutdowns and their impact | Historical labels for validation |
+| Event | Messages replayed | What the platform found | Records reproduced |
+|---|---|---|---|
+| Egypt shutdown, 27 Jan 2011 | 4.7 million | Visibility loss across 20 networks starting at 22:13 UTC, about a minute after the documented onset | 140/140 |
+| YouTube hijack, 24 Feb 2008 | 4.3 million | An unexpected route announcement at 18:47:59 UTC, 14 seconds after the documented start, lasting 2 hours and 14 minutes | 51/51 |
+| Facebook outage, 4 Oct 2021 | About 140 million | DNS routes began disappearing at 15:42 UTC. By 15:52, 43 prefixes had lost visibility. | 394/394 |
 
-The focus here is routing-level reconstruction, evidence provenance and reproducibility — complementary to the platforms above, not a replacement for them.
+The three scenarios covered **about 149 million messages**. All **585 records** matched across runs. This measures reproducibility, not the proportion of real outages detected or the false alarm rate.
+
+### What historical replay revealed
+
+| Problem discovered | Engineering change |
+|---|---|
+| One unusually large routing table distorted the baseline in the YouTube replay. | Refined how the detector selects peers that report a full routing table. |
+| Kafka batch boundaries changed the results between runs. | Scheduled rule evaluations by event time rather than batch arrival. |
+| The detector saw Facebook's routes disappear, but the initial threshold suppressed the incident. | Recalibrated the threshold for large networks against a day of live data. |
+
+See the [validation methodology and results](docs/validation.md) or [replay an incident locally](#replay-a-historical-incident).
+
+[↑ Back to top](#bgp-internet-disruption-detection)
 
 ## How it works
 
@@ -103,110 +182,245 @@ flowchart LR
     linkStyle 15 stroke:none
 ```
 
-Solid arrows show the main data flow through Kafka; dotted arrows show lookups and startup data that deliberately bypass Kafka.
+Solid arrows are the main data flow through Kafka; dotted arrows are lookups and start-up data that deliberately bypass it.
 
-| Component | Program | Package | Role |
-|---|---|---|---|
-| ingestor | `cmd/ingestor` | `internal/ingestor` | Brings routing data in — live from RIS Live or historical MRT replay — and publishes it unchanged |
-| refdata | `cmd/refdata` | `internal/refdata` | Daily job: country of registration and network names into PostgreSQL |
-| normalizer | `cmd/normalizer` | `internal/normalizer` | Splits raw messages into one record per prefix, labels network and country |
-| detector | `cmd/detector` | `internal/detector` | Live routing state; flags visibility loss, origin changes and RPKI-invalid routes |
-| correlator | `cmd/correlator` | `internal/correlator` | Groups anomalies into incidents, stores evidence, writes reproducible reports |
-| api | `cmd/api` | `internal/api` | Public read API, contract-first ([OpenAPI](api/README.md), Swagger UI, generated TypeScript types) |
-| notifier *(planned)* | `cmd/notifier` | `internal/notifier` | Webhook delivery of incident updates |
+| Component | Role |
+|---|---|
+| **ingestor** | Brings routing data in, live from RIS Live or historical from MRT archives, and publishes it unchanged. It is tiny and non-blocking because RIS Live disconnects slow readers |
+| **refdata** | Daily batch job loading the registered country of 337,000 address blocks and the names of 124,000 networks, validated and swapped in atomically |
+| **normalizer** | Splits raw messages into one Protobuf event per prefix and labels it with origin network and registered country, using an in-memory longest-prefix-match table that is replaced without locks |
+| **detector** | Holds the live routing state as per-prefix peer bitsets, checkpointed to PostgreSQL, and flags visibility loss, origin changes and RPKI-invalid routes |
+| **correlator** | The only writer of incidents and evidence: groups anomalies into network and country incidents and writes hashed, reproducible reports |
+| **api** | Serves incidents and evidence publicly and evidence exports to signed-in users |
 
-Each program is built into its own container image and scales independently. Services communicate only through Kafka topics with versioned Protobuf contracts. Details: [docs/architecture.md](docs/architecture.md) · [docs/kafka-topics.md](docs/kafka-topics.md) · [docs/data-sources.md](docs/data-sources.md).
+Each service has an entry point in `cmd/`, its implementation in `internal/` and its own container image. The [Architecture Decision Records](docs/adr/) explain the choices behind the design.
 
-**Tech stack:** Go · Apache Kafka (KRaft) · PostgreSQL · MongoDB · Protobuf (buf) · OpenAPI · Keycloak (OpenID Connect, passkeys) · Docker · GitHub Actions. *Planned:* Kubernetes · Helm · KEDA · OpenTelemetry.
+| Problem | Approach |
+|---|---|
+| Limit data loss and recover gaps | A bounded buffer and asynchronous producer keep the ingestor responsive. The system measures reconnect gaps and uses archived RIPE updates to bridge gaps between a snapshot and Kafka's oldest available record. |
+| Preserve ordering within partitions | Each stage keys events by the entity it tracks: first by peer, then by prefix, then by origin network. This brings related anomalies together for correlation. |
+| Peer sessions resetting | Peer up and down events are written to every partition, so each detector instance can tell one peer going away from real loss of visibility |
+| Reproducibility | Rules evaluate at exact event times with a watermark per partition; deterministic IDs and upserts make consumers idempotent under at-least-once delivery |
+| Memory | The detector uses bitsets to track visibility across peers that report full routing tables. One instance tracking 1.56 million prefixes used 0.5 to 1 GiB of heap in a local run. |
+| Data ownership | One schema per owner and exactly one writer per schema; schema changes are a deployment step run by a separate migrator login, never by a service |
 
-## Roadmap
+Deeper reading: [docs/architecture.md](docs/architecture.md), [docs/kafka-topics.md](docs/kafka-topics.md), [docs/data-sources.md](docs/data-sources.md).
 
-- [x] **Step 0** — Repository foundation, documentation, CI, containerised development
-- [x] **Step 1** — `ingestor`: RIS Live → Kafka, reconnects, backpressure, graceful shutdown, metrics, hardened container *(24-hour feed measurement pending)*
-- [x] **Step 2** — `refdata`: country of registration for ~337,000 address blocks and names for ~124,000 networks, validated and loaded atomically into PostgreSQL
-- [x] **Step 3** — `normalizer`: one enriched Protobuf event per prefix (origin network, registered country), canonical prefixes, peer-session events to every partition, dead-letter topic
-- [x] **Step 4a** — `detector`: RIS snapshot bootstrap, per-prefix peer bitsets, peer up/down handling, visibility-loss anomalies, checkpoints in PostgreSQL
-- [x] **Step 4b** — `detector`: origin changes and sub-prefix announcements by other networks, RPKI validation (Routinator), legitimate cases suppressed
-- [x] **Step 5a** — `correlator`: network incidents (visibility loss, possible hijack), sibling networks recognised, network sizes over a compacted topic, incidents and reports in PostgreSQL
-- [x] **Step 5b** — `correlator`: country incidents, evidence documents in MongoDB with content hash and expiry; long-open anomalies confirmed by a new snapshot end as the new normal
-- [x] **Step 6a** — Historical replay and validation: real past events (Egypt 2011, YouTube 2008, Facebook 2021) replayed through an isolated copy of the pipeline and checked for detection and reproducibility (`make replay EVENT=…`, [results](docs/validation.md))
-- [x] **Step 6b** — Detection regression tests on excerpts of real events in CI; the detector fills the gap before Kafka's oldest record from RIPE's 5-minute update files, so it is exact from its first start — *pipeline complete*
-- [x] **Step 7a** — Public read API: contract-first OpenAPI with generated Go server and TypeScript types, Swagger UI, cursor pagination, conditional requests, evidence verification ([api.md](docs/api.md))
-- [x] **Step 7b** — Passwordless identity with Keycloak (passkeys for people, signed keys for scripts; no passwords, no client secrets), per-endpoint scopes, asynchronous evidence exports
+[↑ Back to top](#bgp-internet-disruption-detection)
+
+## API
+
+Researchers and network operators can investigate incidents through the REST API without creating an account. Authentication is required to create and retrieve personal evidence exports.
+
+| Capability | Endpoint | Access |
+|---|---|---|
+| Search and inspect incidents | `GET /v1/incidents`, `GET /v1/incidents/{id}` | Public |
+| Inspect measurements, rules and timelines | `GET /v1/incidents/{id}/evidence` | Public |
+| Verify the integrity of stored evidence | `GET /v1/incidents/{id}/verification` | Public |
+| Compare incident counts by country | `GET /v1/statistics/countries` | Public |
+| Create, track and download exports | `POST /v1/exports`, `GET /v1/exports/{id}`, `GET /v1/exports/{id}/download` | Authenticated, own exports only |
+
+### API request lifecycle
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 400}}}%%
+flowchart LR
+    CL["Browser or script"] -->|request| GL
+    KC["Keycloak<br/>passkeys · signed keys"] -.->|access token| CL
+
+    subgraph API["api"]
+        GL["global middleware<br/>request ID · recover · headers"] --> MUX["router<br/>one route match"]
+        MUX --> TD["telemetry · deadline"]
+        TD --> AC["access<br/>token and scopes"]
+        AC --> VA["validate<br/>OpenAPI contract"]
+        VA --> HA["handler"]
+        HA --> SV["service"]
+        SV --> RE["repository"]
+        WK["export worker"]
+    end
+
+    KC -.->|signing keys, cached| AC
+
+    subgraph PG["PostgreSQL"]
+        PGI["incidents<br/>read-only"]
+        PGA["api schema<br/>export jobs"]
+    end
+
+    subgraph MG["MongoDB"]
+        MGE["evidence<br/>read-only"]
+        MGX["exports<br/>chunks · 7-day TTL"]
+    end
+
+    RE --> PGI
+    RE --> MGE
+    RE --> PGA
+    PGA -.->|NOTIFY| WK
+    WK --> MGX
+
+    style API fill:#f3f0ff,stroke:#7048e8,stroke-width:2px,color:#000
+    style PG fill:#e7f5ff,stroke:#1971c2,stroke-width:2px,color:#000
+    style MG fill:#ebfbee,stroke:#2f9e44,stroke-width:2px,color:#000
+    classDef inner fill:#ffffff,stroke:#495057,color:#000
+    class GL,MUX,TD,AC,VA,HA,SV,RE,WK,PGI,PGA,MGE,MGX inner
+    linkStyle default stroke:#1c7ed6,stroke-width:2px
+```
+
+Dotted arrows show work outside the main request path. Keycloak issues tokens and publishes the keys the API caches for verification. PostgreSQL `NOTIFY` wakes an export worker when a job enters the queue.
+
+<details>
+<summary>Explore API design decisions and benchmark results</summary>
+
+**Contract validation.** The server embeds the OpenAPI specification, binds handlers by `operationId` and checks those bindings at startup. Middleware validates incoming requests. Integration tests check responses against the contract, and CI checks that generated Go and TypeScript types are current.
+
+**Request overhead.** The router builds each middleware chain at startup. Public routes skip authentication. A Go benchmark measured 4.7 µs of middleware overhead for public requests and 58 µs for protected requests, mostly from signature verification.
+
+**Passwordless authentication.** People sign in with passkeys. Scripts authenticate with signed assertions instead of shared client secrets. The API verifies tokens locally, checks the scopes declared in OpenAPI and uses the token subject to identify the export owner.
+
+**Asynchronous exports.** `POST /v1/exports` returns `202 Accepted` and supports retries with an `Idempotency-Key`. Workers coordinate claims with `FOR UPDATE SKIP LOCKED` and renewable leases. If a worker stops renewing its lease, another can retry the job. MongoDB stores the results in chunks for seven days. A measured export of roughly 500 incidents took 50 ms to build and produced about 2 MB of NDJSON before compression.
+
+**Pagination and caching.** In a separate benchmark with 70,000 incidents, indexed cursor queries on `(started_at, id)` took about 0.06 ms, compared with 10 ms for `OFFSET 69000`. These are database query times, not full HTTP response times. Strong ETags let clients reuse unchanged responses with `304 Not Modified`.
+
+</details>
+
+Usage, errors and settings: [docs/api.md](docs/api.md). Swagger UI is served from the binary at <http://localhost:8000/docs>.
+
+[↑ Back to top](#bgp-internet-disruption-detection)
+
+## Local development
+
+### Quick start
+
+Install Docker with Compose, Git and Make. The first detector startup downloads about **3.4 GB** of routing snapshots and takes several minutes. Later starts resume from a checkpoint. The stack connects to the live RIPE RIS feed, so it needs Internet access.
+
+From the repository root, start the detection pipeline, API and Keycloak:
+
+```bash
+make up
+```
+
+Once the API is ready, open [Swagger UI](http://localhost:8000/docs) and try `GET /v1/incidents`, or request the five most recent incidents without signing in:
+
+```bash
+curl -sS 'http://localhost:8000/v1/incidents?limit=5'
+```
+
+The JSON response contains an `items` array. It can be empty until the live pipeline detects an incident. To inspect a result, use its `id` in `GET /v1/incidents/{id}/evidence` in Swagger UI.
+
+### Replay a historical incident
+
+To see a known event without waiting for live activity, leave the stack running and start the development container. Each replay clears the previous replay data, keeping live data separate.
+
+```bash
+make dev-up
+make replay EVENT=egypt-2011
+```
+
+The validator checks for the loss of routing visibility across Egyptian networks around 22:13 UTC. Review the [recorded results](validation/results/egypt-2011.json) or repeat the replay to compare evidence hashes. Replay incidents do not appear in the live API.
+
+### Development and testing
+
+Run `make dev-up` first if the development container is not already running.
+
+```bash
+make dev-check              # Run formatting, vet, lint, vulnerability checks, race tests and build
+make dev-test-integration   # Run integration tests against the stack
+make token                  # Issue an access token for a script
+make passkey-invite         # Send a demo passkey invitation to Mailpit
+make logs                   # Follow service logs
+make down                   # Stop the stack and keep its volumes
+make help                   # List available commands
+```
+
+| What | Where |
+|---|---|
+| API and Swagger UI | <http://localhost:8000/docs> |
+| Keycloak (realm `bgp`) | <http://localhost:8180> |
+| Mailpit, which catches the e-mail Keycloak sends | <http://localhost:8025> |
+| Metrics and readiness | ports 8081 to 8085 (`/metrics`, `/readyz`), one per service |
+| PostgreSQL and MongoDB | `localhost:5433` (database `bgp`) and `localhost:27018` (database `evidence`) |
+
+Local Kafka retention is capped at about 1.5 GiB to limit disk usage. Infrastructure passwords in [deploy/compose.yaml](deploy/compose.yaml) are for development only and can be overridden in `deploy/.env`.
+
+[↑ Back to top](#bgp-internet-disruption-detection)
+
+## Existing tools
+
+| Tool | What it does | Relationship to this project |
+|---|---|---|
+| [RIPE RIS](https://www.ripe.net/analyse/internet-measurements/routing-information-service-ris/) | Collects global routing data | Primary data source |
+| [BGPalerter](https://github.com/nttgin/BGPalerter), [ARTEMIS](https://github.com/FORTH-ICS-INSPIRE/artemis) | Let network operators monitor *their own* prefixes | Not competing; hijack and RPKI checks are used here only as supporting evidence |
+| [IODA](https://ioda.inetintel.cc.gatech.edu/) | Multi-signal outage detection and dashboards | Closest overlap; a natural source of independent corroboration |
+| [Cloudflare Radar](https://radar.cloudflare.com/) | Traffic-based outage reporting | Possible corroboration (CC BY-NC data licence) |
+| [OONI](https://ooni.org/) | Website and app blocking measurements | Covers what BGP cannot see |
+| [Access Now #KeepItOn](https://www.accessnow.org/keepiton/) | Documents shutdowns and their impact | Historical labels for validation |
+
+This project focuses on routing-level reconstruction, evidence provenance and reproducibility, and complements these platforms rather than replacing them.
+
+[↑ Back to top](#bgp-internet-disruption-detection)
+
+## Engineering and security
+
+### Engineering practice
+
+Unit tests isolate business rules. Integration tests exercise PostgreSQL and MongoDB with the same restricted permissions the services use. On every commit, regression tests compare detector and correlator output against recorded excerpts from the YouTube and Egypt replays.
+
+Fuzz tests exercise parsers that handle untrusted routing data. CI runs the Go race detector and `golangci-lint`, then checks that generated Protobuf and OpenAPI code matches the committed files. Run the core Go checks locally with `make dev-check`.
+
+### Security
+
+The API can create export jobs but cannot modify the incidents or evidence it serves. Integration tests verify that the databases reject those writes. The Go services run as non-root users in distroless containers with read-only filesystems and Linux capabilities dropped.
+
+CI runs `govulncheck` and scans runtime images with Trivy. High or critical findings fail the service image builds. For Keycloak, the gate applies to findings with an available fix. See [SECURITY.md](SECURITY.md) for dependency policies, image pinning and vulnerability reporting.
 
 ### Future work
 
-- **Live updates:** a transactional outbox in the correlator publishing incident changes to `incidents.events`; a live Server-Sent Events stream for browsers, resumable from any point; a webhook notifier with HMAC-signed deliveries and SSRF protection
-- **Kubernetes deployment:** Helm, KEDA autoscaling on consumer lag, OpenTelemetry tracing, Kafka TLS and ACLs
-- **Onboarding at scale:** self-registration with approval (people sign up and register a passkey; an administrator grants a role); an admin page to invite users and assign roles
-- **Sign in with GitHub** alongside passkeys (Keycloak identity brokering), later possibly institutional logins
-- **Production identity setup:** the final login domain decided before users enrol (passkeys are bound to it), HTTPS, a mail service with SPF/DKIM, Keycloak's admin console private and its administrators on passkeys
+Planned work includes live incident notifications, Kubernetes deployment, self-registration with administrator approval and GitHub sign-in.
 
-## Repository layout
+[↑ Back to top](#bgp-internet-disruption-detection)
+
+## Technical Documentation
+
+The following documents provide deeper technical details about the platform, its architecture, implementation decisions and validation methodology.
+
+| Document | Description |
+|---|---|
+| [Concepts](docs/concepts.md) | BGP, autonomous systems, IP prefixes, routing and RPKI explained with practical examples |
+| [Architecture](docs/architecture.md) | System architecture, service responsibilities, event flow, data ownership and processing design |
+| [Data Sources](docs/data-sources.md) | External feeds, reference datasets, access methods, licences and usage limitations |
+| [Kafka Topics](docs/kafka-topics.md) | Topic definitions, Protobuf contracts, partition keys, ordering, retention and consumer responsibilities |
+| [API](docs/api.md) | REST endpoints, authentication, RBAC, pagination, exports and error handling |
+| [Validation](docs/validation.md) | Historical incident replay methodology, detection results and reproducibility checks |
+| [Architecture Decision Records](docs/adr/) | Key architectural decisions, alternatives considered and their rationale |
+| [Measurements](docs/measurements/) | Live feed throughput and measurement methodology. See [detector benchmarks](docs/architecture.md#the-detector) for latency and memory usage. |
+| [Security](SECURITY.md) | Security controls and vulnerability reporting |
+
+[↑ Back to top](#bgp-internet-disruption-detection)
+
+## Project structure
 
 ```
-cmd/<component>/main.go     one program per component (wiring only)
-internal/<component>/       that component's logic — same name as in cmd/
-internal/domain/            shared domain types
-internal/platform/          shared plumbing (config, lifecycle, telemetry, Kafka, databases)
-proto/                      versioned Kafka message contracts
-migrations/                 PostgreSQL schema changes, one numbered sequence for the whole platform
-e2e/                        end-to-end pipeline tests
-deploy/                     Dockerfile, compose stack, Keycloak realm
-docs/                       concepts, data sources, architecture, ADRs, measurements
+bgp-internet-disruption-detection/
+├── .github/      GitHub Actions workflows for builds, tests and security checks
+├── api/          OpenAPI contract, resource schemas and generated TypeScript types
+├── cmd/          Go entry points for services, background jobs and command-line tools
+├── deploy/       Docker images, Compose stack, database setup and Keycloak configuration
+├── docs/         Architecture, design decisions, API guides and performance measurements
+├── internal/     Service logic, shared infrastructure, replay and validation code
+├── migrations/   Versioned PostgreSQL schema changes
+├── proto/        Protobuf definitions for routing events exchanged through Kafka
+└── validation/   Historical incident scenarios, test fixtures and replay results
 ```
 
-Folders appear as the components that need them are built.
-
-## Development
-
-Everything runs in containers; the only host requirements are **Docker** and **git**. The dev container bundles the pinned Go toolchain, golangci-lint, buf and govulncheck.
-
-```bash
-make dev-up            # build and start the dev container
-make up                # build and start the stack: Kafka, PostgreSQL, MongoDB, Keycloak, migrations, services
-make token             # an access token for a script (signed key, no secret): curl -H "Authorization: Bearer $(make -s token)" …
-make passkey-invite    # e-mail the demo user "researcher" a passkey enrolment link (open it in Mailpit)
-make logs              # follow pipeline service logs
-make migrate           # apply pending database migrations (also runs on make up)
-make migrate-status    # show applied and pending migrations
-make refdata           # reload reference data now (also runs once on make up)
-make dev-check         # run what CI runs: gofmt, vet, lint, govulncheck, race tests, build
-make dev-test-integration   # integration tests against the running stack
-make image SERVICE=ingestor # build one service's production image
-make dev-shell         # open a shell inside the dev container
-make help              # list all targets
-```
-
-Any Go target can be run from the host as `make dev-<target>` (for example `make dev-test`). **The API and its Swagger UI: <http://localhost:8000/docs>.** Keycloak (identity, realm `bgp`): <http://localhost:8180>; Mailpit, which catches the e-mail Keycloak sends (passkey enrolment links): <http://localhost:8025>. Tokens are required for protected operations locally too: scripts use `make token`; people register a passkey from the link `make passkey-invite` sends, then sign in with Swagger UI's **Authorize** button. Health and metrics: ingestor at <http://localhost:8081/metrics>, normalizer at <http://localhost:8082/metrics>, detector at <http://localhost:8083/metrics>, correlator at <http://localhost:8084/metrics>, api at <http://localhost:8085/metrics> (and `/readyz` on each). Incidents are in the `incidents` schema (DBeaver: `migrator` login); their evidence is in MongoDB on `localhost:27018`, database `evidence` (local root login `root` / `mongo-root-local-only`). The detector's first start downloads the RIS snapshots (~3.4 GB) into a cache volume and takes several minutes; later restarts resume from a checkpoint. After changing a `.proto` file, run `make dev-generate` and commit the generated code. PostgreSQL is reachable from the host on `localhost:5433` (database `bgp`); local passwords are development-only defaults in [deploy/compose.yaml](deploy/compose.yaml) and can be overridden in `deploy/.env`.
-
-### Live feed and disk usage
-
-The ingestor streams the full RIS Live feed whenever the stack is up — typically 2,500–4,500 messages per second (about 2 MB/s of JSON). To keep a laptop safe, **local Kafka topics are size-capped** by the one-shot `kafka-init` container:
-
-| Topic | Local cap | What happens at the cap |
-|---|---|---|
-| `routing.raw` | 6 partitions × 256 MiB ≈ **1.5 GiB**, and at most 6 hours | Kafka deletes the oldest data; ingestion never stops |
-
-With zstd compression the feed uses roughly 0.3 MB/s on disk, so the cap holds about the most recent 1.5 hours of data — plenty for building and testing the rest of the pipeline. Usage can briefly exceed the cap by up to one 64 MiB segment per partition, because Kafka deletes whole segments and checks once a minute.
-
-- No switch is needed: leave it running. To pause ingestion anyway: `docker compose -f deploy/compose.yaml stop ingestor` (it flushes and exits cleanly).
-- **Production is different by design:** retention is a topic setting, not code. In Kubernetes (future work) topics would be defined with time-based retention (24 hours, no size cap) and broker disks sized from the measured rate. The same ingestor image runs in both environments.
-
-## Documentation
-
-- [Concepts](docs/concepts.md) — BGP, networks, prefixes and RPKI, explained with an everyday example
-- [Data sources](docs/data-sources.md) — each feed, what it answers and how it is consumed
-- [Architecture](docs/architecture.md) — components, data ownership and engineering rules
-- [Kafka topics](docs/kafka-topics.md) — topic contracts, keys, ordering and retention
-- [Architecture Decision Records](docs/adr/) — why each major choice was made
-- [Measurements](docs/measurements/) — measured feed rates and benchmarks
-- [Security](SECURITY.md) — security controls and how to report a vulnerability
+[↑ Back to top](#bgp-internet-disruption-detection)
 
 ## Data attribution
 
 Routing data is provided by the [RIPE NCC Routing Information Service](https://www.ripe.net/analyse/internet-measurements/routing-information-service-ris/). Reference data comes from the Regional Internet Registries and other sources listed in [docs/data-sources.md](docs/data-sources.md), each subject to its own terms of use.
 
+[↑ Back to top](#bgp-internet-disruption-detection)
+
 ## License
 
 [Apache License 2.0](LICENSE)
+
+[↑ Back to top](#bgp-internet-disruption-detection)
