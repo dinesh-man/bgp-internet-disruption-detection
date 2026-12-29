@@ -362,7 +362,7 @@ This project focuses on routing-level reconstruction, evidence provenance and re
 
 ### Engineering practice
 
-Unit tests isolate business rules. Integration tests exercise PostgreSQL and MongoDB with the same restricted permissions the services use. On every commit, regression tests compare detector and correlator output against recorded excerpts from the YouTube and Egypt replays.
+Unit tests isolate business rules. Integration tests exercise PostgreSQL and MongoDB with the same restricted permissions the services use, and CI runs them on every commit alongside a per-package coverage report. On every commit, regression tests compare detector and correlator output against recorded excerpts from the YouTube and Egypt replays.
 
 Fuzz tests exercise parsers that handle untrusted routing data. CI runs the Go race detector and `golangci-lint`, then checks that generated Protobuf and OpenAPI code matches the committed files. Run the core Go checks locally with `make dev-check`.
 

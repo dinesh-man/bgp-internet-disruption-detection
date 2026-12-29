@@ -41,8 +41,63 @@ jobs:
       - name: Unit tests (race)
         run: make test-race
 
+      - name: Unit test coverage
+        run: |
+          { echo "### Unit test coverage"; echo; make -s coverage-report PROFILE=coverage.unit.out; } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Build
         run: make build
+
+  # Database integration tests against real PostgreSQL and MongoDB, started from the
+  # compose file (official images, nothing built). The Kafka and Keycloak groups
+  # (build tags kafka, keycloak) run locally with make dev-test-integration.
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      COMPOSE: docker compose -f deploy/compose.yaml
+      # Local-only credentials, the defaults in deploy/compose.yaml.
+      POSTGRES_TEST_MIGRATOR_URL: postgres://migrator:migrator-local-only@localhost:5433/bgp_test?sslmode=disable
+      POSTGRES_TEST_URL: postgres://refdata:refdata-local-only@localhost:5433/bgp_test?sslmode=disable
+      POSTGRES_TEST_READER_URL: postgres://normalizer:normalizer-local-only@localhost:5433/bgp_test?sslmode=disable
+      POSTGRES_TEST_DETECTOR_URL: postgres://detector:detector-local-only@localhost:5433/bgp_test?sslmode=disable
+      POSTGRES_TEST_CORRELATOR_URL: postgres://correlator:correlator-local-only@localhost:5433/bgp_test?sslmode=disable
+      POSTGRES_TEST_API_URL: postgres://api:api-local-only@localhost:5433/bgp_test?sslmode=disable
+      MONGO_TEST_URL: mongodb://correlator:correlator-mongo-local-only@localhost:27018/evidence_test?authSource=evidence
+      MONGO_TEST_API_URL: mongodb://api:api-mongo-local-only@localhost:27018/evidence_test?authSource=evidence
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Start PostgreSQL and MongoDB, create logins and databases
+        run: |
+          $COMPOSE up -d --wait postgres mongo
+          $COMPOSE run --rm db-logins
+          $COMPOSE run --rm mongo-init
+
+      - name: Database integration tests (race)
+        run: |
+          set -o pipefail
+          make test-integration-db TESTFLAGS=-v \
+            GOOSE='go run -tags="no_clickhouse no_libsql no_mssql no_mysql no_sqlite3 no_vertica no_ydb" github.com/pressly/goose/v3/cmd/goose@v3.30.2' \
+            2>&1 | tee integration.log
+          # A test skips when its configuration is missing; in CI that is a failure.
+          if grep -- '--- SKIP' integration.log; then echo "integration tests were skipped; check the job's environment" && exit 1; fi
+
+      - name: Integration test coverage
+        run: |
+          { echo "### Database integration test coverage"; echo; make -s coverage-report PROFILE=coverage.integration.out; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Service logs
+        if: failure()
+        run: $COMPOSE logs postgres mongo
+
+      - name: Stop and remove containers and volumes
+        if: always()
+        run: $COMPOSE down -v
 
   proto:
     runs-on: ubuntu-latest
