@@ -1,0 +1,39 @@
+{{- define "bgp.refdataPod" -}}
+{{- $c := dict "root" . "name" "refdata" "component" .Values.refdata -}}
+metadata:
+  labels:
+    {{- include "bgp.labels" $c | nindent 4 }}
+spec:
+  restartPolicy: OnFailure
+  {{- include "bgp.podSecurity" (dict) | nindent 2 }}
+  initContainers:
+    {{- include "bgp.waitForMigrations" $c | nindent 4 }}
+  containers:
+    - name: refdata
+      {{- include "bgp.image" $c | nindent 6 }}
+      env:
+        {{- include "bgp.commonEnv" $c | nindent 8 }}
+      envFrom:
+        - secretRef:
+            name: bgp-refdata
+      {{- include "bgp.containerSecurity" . | nindent 6 }}
+      resources:
+        {{- toYaml .Values.refdata.resources | nindent 8 }}
+{{- end -}}
+# Daily reference-data load: registered countries of address blocks, network names.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: refdata
+  labels:
+    {{- include "bgp.labels" (dict "root" . "name" "refdata") | nindent 4 }}
+spec:
+  schedule: {{ .Values.refdata.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 3
+      template:
+        {{- include "bgp.refdataPod" . | nindent 8 }}

@@ -1,0 +1,110 @@
+{{- /*
+Jobs that run on every install and upgrade. Their names carry the release revision,
+so each upgrade runs them again; Helm removes the previous revision's Jobs.
+*/ -}}
+# Applies the migrations built into the migrate image, with the migrator login.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate-r{{ .Release.Revision }}
+  labels:
+    {{- include "bgp.labels" (dict "root" . "name" "migrate") | nindent 4 }}
+spec:
+  backoffLimit: 6
+  # Kept a day for inspection; the next upgrade replaces it anyway.
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        {{- include "bgp.labels" (dict "root" . "name" "migrate") | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      {{- include "bgp.podSecurity" (dict) | nindent 6 }}
+      initContainers:
+        # Until the migrator's login exists (created by db-logins, or by the provider).
+        - name: wait-for-login
+          image: {{ .Values.thirdParty.postgres | quote }}
+          command: ["/bin/sh", "-c", "until psql \"$POSTGRES_URL\" -qtAc 'SELECT 1' >/dev/null 2>&1; do echo 'waiting for the migrator login'; sleep 2; done"]
+          envFrom:
+            - secretRef:
+                name: bgp-migrate
+          {{- include "bgp.containerSecurity" . | nindent 10 }}
+          {{- include "bgp.smallResources" . | nindent 10 }}
+      containers:
+        - name: migrate
+          {{- include "bgp.image" (dict "root" . "name" "migrate") | nindent 10 }}
+          args: [up]
+          env:
+            - { name: LOG_LEVEL, value: {{ .Values.logLevel | quote }} }
+          envFrom:
+            - secretRef:
+                name: bgp-migrate
+          {{- include "bgp.containerSecurity" . | nindent 10 }}
+          {{- include "bgp.smallResources" . | nindent 10 }}
+{{- if .Values.kafka.topics.create }}
+---
+# Creates the topics with their partitions and settings (idempotent).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kafka-topics-r{{ .Release.Revision }}
+  labels:
+    {{- include "bgp.labels" (dict "root" . "name" "kafka-topics") | nindent 4 }}
+spec:
+  backoffLimit: 6
+  # Kept a day for inspection; the next upgrade replaces it anyway.
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        {{- include "bgp.labels" (dict "root" . "name" "kafka-topics") | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      {{- include "bgp.podSecurity" (dict "uid" 1000) | nindent 6 }}
+      containers:
+        - name: kafka-topics
+          image: {{ .Values.thirdParty.kafka | quote }}
+          command: ["/bin/bash", "-euc"]
+          args:
+            - |
+              bin=/opt/kafka/bin
+              until $bin/kafka-broker-api-versions.sh --bootstrap-server "$KAFKA_BROKERS" >/dev/null 2>&1; do
+                echo "waiting for Kafka"; sleep 3
+              done
+              create() {
+                $bin/kafka-topics.sh --bootstrap-server "$KAFKA_BROKERS" --create --if-not-exists \
+                  --topic "$1" --partitions "$2" --replication-factor 1
+                $bin/kafka-configs.sh --bootstrap-server "$KAFKA_BROKERS" --alter \
+                  --entity-type topics --entity-name "$1" --add-config "$3"
+              }
+              {{- range .Values.kafka.topics.list }}
+              create {{ .name }} {{ .partitions }} {{ .config | quote }}
+              {{- end }}
+          env:
+            - { name: KAFKA_BROKERS, value: {{ .Values.kafka.brokers | quote }} }
+            - { name: KAFKA_HEAP_OPTS, value: "-Xmx128m" }
+            - { name: LOG_DIR, value: /tmp }
+          {{- include "bgp.containerSecurity" . | nindent 10 }}
+          resources:
+            requests: { cpu: 10m, memory: 128Mi }
+            limits: { cpu: "1", memory: 384Mi }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+{{- end }}
+---
+# Loads reference data once per install and upgrade, so it exists before the daily
+# CronJob first runs (unchanged sources are skipped).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: refdata-r{{ .Release.Revision }}
+  labels:
+    {{- include "bgp.labels" (dict "root" . "name" "refdata") | nindent 4 }}
+spec:
+  backoffLimit: 6
+  # Kept a day for inspection; the next upgrade replaces it anyway.
+  ttlSecondsAfterFinished: 86400
+  template:
+    {{- include "bgp.refdataPod" . | nindent 4 }}

@@ -1,0 +1,24 @@
+{{- /* The same files Compose mounts, kept once in the chart's files/ directory. */ -}}
+{{- if or .Values.postgresql.enabled .Values.mongodb.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bgp-setup-scripts
+  labels:
+    {{- include "bgp.labels" (dict "root" . "name" "setup") | nindent 4 }}
+data:
+  postgres-logins.sh: |
+    {{- .Files.Get "files/postgres-logins.sh" | nindent 4 }}
+  mongo-init.js: |
+    {{- .Files.Get "files/mongo-init.js" | nindent 4 }}
+---
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bgp-keycloak-realm
+  labels:
+    {{- include "bgp.labels" (dict "root" . "name" "keycloak") | nindent 4 }}
+data:
+  realm-bgp.json: |
+    {{- .Files.Get "files/realm-bgp.json" | nindent 4 }}

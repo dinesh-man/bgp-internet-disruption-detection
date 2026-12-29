@@ -1,0 +1,197 @@
+{{- /*
+The detection pipeline. Each pod waits (init containers) for what it needs: the
+migrations of its release and its Kafka topics; then it runs with the same
+environment as in deploy/compose.yaml.
+*/ -}}
+{{- $keda := .Values.autoscaling.keda }}
+{{- $c := dict "root" . "name" "ingestor" "component" .Values.ingestor "topics" (list "routing.raw") }}
+# RIS Live is a broadcast: a second ingestor would only add duplicates (ADR-0001),
+# so it runs one replica and is replaced, never doubled, on upgrades.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ingestor
+  labels:
+    {{- include "bgp.labels" $c | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "bgp.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "bgp.labels" $c | nindent 8 }}
+    spec:
+      {{- include "bgp.podSecurity" (dict) | nindent 6 }}
+      initContainers:
+        {{- include "bgp.waitForTopics" $c | nindent 8 }}
+      containers:
+        - name: ingestor
+          {{- include "bgp.image" $c | nindent 10 }}
+          env:
+            - { name: KAFKA_BROKERS, value: {{ .Values.kafka.brokers | quote }} }
+            {{- include "bgp.commonEnv" $c | nindent 12 }}
+          ports:
+            - { name: health, containerPort: 8080 }
+          {{- include "bgp.goProbes" $c | nindent 10 }}
+          {{- include "bgp.containerSecurity" . | nindent 10 }}
+          resources:
+            {{- toYaml .Values.ingestor.resources | nindent 12 }}
+      volumes:
+        - { name: tmp, emptyDir: {} }
+{{- $c = dict "root" . "name" "normalizer" "component" .Values.normalizer "topics" (list "routing.raw" "routing.normalized" "routing.dlq") }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: normalizer
+  labels:
+    {{- include "bgp.labels" $c | nindent 4 }}
+spec:
+  {{- if not (and $keda.enabled $keda.normalizer.enabled) }}
+  replicas: {{ .Values.normalizer.replicas }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "bgp.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "bgp.labels" $c | nindent 8 }}
+    spec:
+      {{- include "bgp.podSecurity" (dict) | nindent 6 }}
+      initContainers:
+        {{- include "bgp.waitForMigrations" $c | nindent 8 }}
+        {{- include "bgp.waitForTopics" $c | nindent 8 }}
+      containers:
+        - name: normalizer
+          {{- include "bgp.image" $c | nindent 10 }}
+          env:
+            - { name: KAFKA_BROKERS, value: {{ .Values.kafka.brokers | quote }} }
+            {{- include "bgp.commonEnv" $c | nindent 12 }}
+          envFrom:
+            - secretRef:
+                name: bgp-normalizer
+          ports:
+            - { name: health, containerPort: 8080 }
+          {{- include "bgp.goProbes" $c | nindent 10 }}
+          {{- include "bgp.containerSecurity" . | nindent 10 }}
+          resources:
+            {{- toYaml .Values.normalizer.resources | nindent 12 }}
+      volumes:
+        - { name: tmp, emptyDir: {} }
+{{- $c = dict "root" . "name" "detector" "component" .Values.detector "topics" (list "routing.normalized" "routing.anomalies" "routing.network-sizes") }}
+---
+# A StatefulSet so each pod keeps its own snapshot cache (about 3.5 GB) across
+# restarts; routing state itself is restored from checkpoints in PostgreSQL.
+apiVersion: v1
+kind: Service
+metadata:
+  name: detector
+  labels:
+    {{- include "bgp.labels" $c | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "bgp.selector" $c | nindent 4 }}
+  ports:
+    - { name: health, port: 8080 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: detector
+  labels:
+    {{- include "bgp.labels" $c | nindent 4 }}
+spec:
+  serviceName: detector
+  {{- if not (and $keda.enabled $keda.detector.enabled) }}
+  replicas: {{ .Values.detector.replicas }}
+  {{- end }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      {{- include "bgp.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "bgp.labels" $c | nindent 8 }}
+    spec:
+      terminationGracePeriodSeconds: {{ .Values.detector.terminationGracePeriodSeconds }}
+      {{- include "bgp.podSecurity" (dict) | nindent 6 }}
+      initContainers:
+        {{- include "bgp.waitForMigrations" $c | nindent 8 }}
+        {{- include "bgp.waitForTopics" $c | nindent 8 }}
+      containers:
+        - name: detector
+          {{- include "bgp.image" $c | nindent 10 }}
+          env:
+            - { name: KAFKA_BROKERS, value: {{ .Values.kafka.brokers | quote }} }
+            - { name: RPKI_URL, value: "http://routinator:8323/csv" }
+            {{- include "bgp.commonEnv" $c | nindent 12 }}
+          envFrom:
+            - secretRef:
+                name: bgp-detector
+          ports:
+            - { name: health, containerPort: 8080 }
+          {{- include "bgp.goProbes" $c | nindent 10 }}
+          {{- include "bgp.containerSecurity" . | nindent 10 }}
+          resources:
+            {{- toYaml .Values.detector.resources | nindent 12 }}
+          volumeMounts:
+            - { name: cache, mountPath: /var/cache/app }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+  volumeClaimTemplates:
+    - metadata:
+        name: cache
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: {{ .Values.detector.cacheStorage }}
+{{- $c = dict "root" . "name" "correlator" "component" .Values.correlator "topics" (list "routing.anomalies" "routing.network-sizes") }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: correlator
+  labels:
+    {{- include "bgp.labels" $c | nindent 4 }}
+spec:
+  {{- if not (and $keda.enabled $keda.correlator.enabled) }}
+  replicas: {{ .Values.correlator.replicas }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "bgp.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "bgp.labels" $c | nindent 8 }}
+    spec:
+      {{- include "bgp.podSecurity" (dict) | nindent 6 }}
+      initContainers:
+        {{- include "bgp.waitForMigrations" $c | nindent 8 }}
+        {{- include "bgp.waitForMongo" $c | nindent 8 }}
+        {{- include "bgp.waitForTopics" $c | nindent 8 }}
+      containers:
+        - name: correlator
+          {{- include "bgp.image" $c | nindent 10 }}
+          env:
+            - { name: KAFKA_BROKERS, value: {{ .Values.kafka.brokers | quote }} }
+            {{- include "bgp.commonEnv" $c | nindent 12 }}
+          envFrom:
+            - secretRef:
+                name: bgp-correlator
+          ports:
+            - { name: health, containerPort: 8080 }
+          {{- include "bgp.goProbes" $c | nindent 10 }}
+          {{- include "bgp.containerSecurity" . | nindent 10 }}
+          resources:
+            {{- toYaml .Values.correlator.resources | nindent 12 }}
+      volumes:
+        - { name: tmp, emptyDir: {} }

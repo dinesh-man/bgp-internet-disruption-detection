@@ -1,0 +1,76 @@
+# Docker Desktop's Kubernetes (and staging): everything inside the cluster, the
+# same images, settings, ports and development-only passwords as deploy/compose.yaml.
+# make k8s-up installs the chart with this file.
+
+image:
+  repository: bgp-disruption/
+  defaultTag: local
+  # Images come from Docker Desktop's image store (make k8s-up builds them).
+  pullPolicy: Never
+
+kafka:
+  enabled: true
+  storage: 4Gi
+  # Local size caps, as in Compose's kafka-init: disk use stays bounded however long
+  # the cluster runs (see docs/kafka-topics.md).
+  topics:
+    list:
+      - { name: routing.raw, partitions: 6, config: "retention.bytes=268435456,retention.ms=21600000,segment.bytes=67108864" }
+      - { name: routing.normalized, partitions: 6, config: "retention.bytes=268435456,retention.ms=21600000,segment.bytes=67108864" }
+      - { name: routing.dlq, partitions: 1, config: "retention.bytes=67108864,retention.ms=604800000,segment.bytes=16777216" }
+      - { name: routing.anomalies, partitions: 6, config: "retention.bytes=67108864,retention.ms=604800000,segment.bytes=16777216" }
+      - { name: routing.network-sizes, partitions: 6, config: "cleanup.policy=compact,segment.ms=3600000,segment.bytes=16777216" }
+
+postgresql:
+  enabled: true
+  storage: 5Gi
+
+mongodb:
+  enabled: true
+  storage: 5Gi
+
+mailpit:
+  enabled: true
+
+# Development-only passwords, the defaults of deploy/compose.yaml.
+secrets:
+  create: true
+  postgres:
+    superuser: postgres-local-only
+    migrator: migrator-local-only
+    refdata: refdata-local-only
+    normalizer: normalizer-local-only
+    detector: detector-local-only
+    correlator: correlator-local-only
+    api: api-local-only
+    keycloak: keycloak-db-local-only
+  mongo:
+    root: mongo-root-local-only
+    correlator: correlator-mongo-local-only
+    api: api-mongo-local-only
+  keycloak:
+    adminUser: admin
+    adminPassword: keycloak-admin-local-only
+    # The scripts clients' certificate (make keycloak-key); make k8s-up passes it.
+    scriptsCert: ""
+
+api:
+  replicas: 1
+  publicBaseURL: http://localhost:8000
+  oidc:
+    issuer: http://localhost:8180/realms/bgp
+  service:
+    type: LoadBalancer
+
+keycloak:
+  hostname: http://localhost:8180
+  service:
+    type: LoadBalancer
+    port: 8180
+
+autoscaling:
+  keda:
+    normalizer: { max: 3 }
+    correlator: { max: 3 }
+  api:
+    enabled: false

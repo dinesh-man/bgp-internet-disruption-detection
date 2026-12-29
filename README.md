@@ -14,7 +14,7 @@ New to BGP? **[docs/concepts.md](docs/concepts.md)** explains it with the exampl
 
 [![ci](https://github.com/dinesh-man/bgp-internet-disruption-detection/actions/workflows/ci.yml/badge.svg)](https://github.com/dinesh-man/bgp-internet-disruption-detection/actions/workflows/ci.yml)
 
-**Technology Stack:** Go · Apache Kafka · PostgreSQL · MongoDB · Protocol Buffers · OpenAPI · Keycloak · Docker · Prometheus · GitHub Actions
+**Technology Stack:** Go · Apache Kafka · PostgreSQL · MongoDB · Protocol Buffers · OpenAPI · Keycloak · Docker · Kubernetes · Helm · Prometheus · GitHub Actions
 
 <details>
 <summary>Explore how the platform uses each technology</summary>
@@ -27,6 +27,7 @@ New to BGP? **[docs/concepts.md](docs/concepts.md)** explains it with the exampl
 | API development | OpenAPI, Swagger UI, Go `net/http` | Define the API contract, validate requests and let readers try endpoints in the browser |
 | Identity and access | Keycloak, OAuth 2.0, OpenID Connect, WebAuthn, JWT | Authenticate people with passkeys and scripts with signed assertions, then enforce permissions per endpoint |
 | Containerisation | Docker, Docker Compose, Distroless | Run the full stack locally and package services in minimal container images |
+| Orchestration | Kubernetes, Helm, KEDA | Deploy every environment from one chart, scale consumers on Kafka lag and enforce pod security and network policies |
 | Observability | Prometheus metrics, structured logging | Track throughput and processing latency, and diagnose service failures |
 | CI and security | GitHub Actions, Trivy, govulncheck, golangci-lint | Run tests, lint Go code and scan dependencies and container images for vulnerabilities |
 | Testing | Go testing, race detector, fuzz tests, integration tests | Detect data races, exercise parsers with unexpected input and verify behaviour against real databases |
@@ -317,6 +318,10 @@ make replay EVENT=egypt-2011
 
 The validator checks for the loss of routing visibility across Egyptian networks around 22:13 UTC. Review the [recorded results](validation/results/egypt-2011.json) or repeat the replay to compare evidence hashes. Replay incidents do not appear in the live API.
 
+### Kubernetes
+
+The production deployment is one Helm chart for every environment, with only the values differing. To try it locally, enable Kubernetes (kubeadm) in Docker Desktop, stop Compose with `make down`, then run `make k8s-up`. The API, Keycloak and Mailpit keep the same addresses, and `make k8s-down` removes everything. See the [chart's guide](deploy/helm/README.md).
+
 ### Development and testing
 
 Run `make dev-up` first if the development container is not already running.
@@ -374,7 +379,7 @@ CI runs `govulncheck` and scans runtime images with Trivy. High or critical find
 
 ### Future work
 
-Planned work includes live incident notifications, Kubernetes deployment, self-registration with administrator approval and GitHub sign-in.
+Planned work includes Kafka encryption and per-service permissions, live incident notifications, a production deployment, self-registration with administrator approval and GitHub sign-in.
 
 [↑ Back to top](#bgp-internet-disruption-detection)
 
@@ -392,6 +397,7 @@ The following documents provide deeper technical details about the platform, its
 | [Validation](docs/validation.md) | Historical incident replay methodology, detection results and reproducibility checks |
 | [Architecture Decision Records](docs/adr/) | Key architectural decisions, alternatives considered and their rationale |
 | [Measurements](docs/measurements/) | Live feed throughput and measurement methodology. See [detector benchmarks](docs/architecture.md#the-detector) for latency and memory usage. |
+| [Kubernetes deployment](deploy/helm/README.md) | The Helm chart, local use on Docker Desktop, start-up order, production Secrets and checks |
 | [Security](SECURITY.md) | Security controls and vulnerability reporting |
 
 [↑ Back to top](#bgp-internet-disruption-detection)
@@ -403,7 +409,7 @@ bgp-internet-disruption-detection/
 ├── .github/      GitHub Actions workflows for builds, tests and security checks
 ├── api/          OpenAPI contract, resource schemas and generated TypeScript types
 ├── cmd/          Go entry points for services, background jobs and command-line tools
-├── deploy/       Docker images, Compose stack, database setup and Keycloak configuration
+├── deploy/       Docker images, Compose stack, Helm chart and Keycloak configuration
 ├── docs/         Architecture, design decisions, API guides and performance measurements
 ├── internal/     Service logic, shared infrastructure, replay and validation code
 ├── migrations/   Versioned PostgreSQL schema changes

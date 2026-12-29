@@ -1,0 +1,178 @@
+# Production-shaped defaults. Local and staging overrides: values-local.yaml.
+# Install one release per namespace: Services use the same short names as Compose
+# (kafka, postgres, mongo, keycloak, routinator, mailpit), so connection settings
+# match it exactly.
+
+# Platform images: <repository><component>:<tag>. The release workflow writes each
+# component's tag (only components that changed get a new one).
+image:
+  repository: ghcr.io/dinesh-man/bgp-
+  pullPolicy: IfNotPresent
+  tags:
+    ingestor: ""
+    normalizer: ""
+    detector: ""
+    correlator: ""
+    api: ""
+    refdata: ""
+    migrate: ""
+    keycloak: ""
+  # Used for a component whose tag is empty.
+  defaultTag: ""
+
+# Third-party images, pinned (the same as deploy/compose.yaml).
+thirdParty:
+  kafka: apache/kafka:4.4.0
+  postgres: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+  mongo: mongo:8.0.40@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
+  routinator: nlnetlabs/routinator@sha256:425f5a6fce8e57960b89d28b7a8387b0677f789823922687686042f7ae369961 # 0.16.2
+  mailpit: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+
+# ---- Infrastructure ------------------------------------------------------------
+# enabled: run it inside the cluster (local, staging). Off in production, where
+# managed services are used: set the addresses below and provide the Secrets.
+
+kafka:
+  enabled: false
+  brokers: kafka:9092
+  storage: 20Gi
+  resources:
+    requests: { cpu: 250m, memory: 1Gi }
+    limits: { cpu: "2", memory: 1536Mi }
+  # Topics: created by a Job on every install and upgrade (idempotent).
+  topics:
+    create: true
+    list:
+      - { name: routing.raw, partitions: 6, config: "retention.ms=86400000,segment.bytes=268435456" }
+      - { name: routing.normalized, partitions: 6, config: "retention.ms=86400000,segment.bytes=268435456" }
+      - { name: routing.dlq, partitions: 1, config: "retention.ms=604800000" }
+      - { name: routing.anomalies, partitions: 6, config: "retention.ms=604800000" }
+      - { name: routing.network-sizes, partitions: 6, config: "cleanup.policy=compact,segment.ms=3600000" }
+
+postgresql:
+  enabled: false
+  host: postgres
+  port: 5432
+  database: bgp
+  storage: 20Gi
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: "1", memory: 512Mi }
+
+mongodb:
+  enabled: false
+  host: mongo
+  port: 27017
+  storage: 20Gi
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: "1", memory: 768Mi }
+
+# Catches e-mail locally; production uses a real mail service (set in the realm).
+mailpit:
+  enabled: false
+
+# ---- Secrets -------------------------------------------------------------------
+# create: false (production): Secrets named bgp-<component> are provided by the
+# operator (keys listed in deploy/helm/README.md). create: true builds them from
+# the development passwords in values-local.yaml.
+secrets:
+  create: false
+
+# ---- Platform ------------------------------------------------------------------
+logLevel: info
+
+ingestor:
+  resources:
+    requests: { cpu: 100m, memory: 64Mi }
+    limits: { cpu: "1", memory: 384Mi }
+  goMemLimit: 320MiB
+
+normalizer:
+  replicas: 1
+  resources:
+    requests: { cpu: 250m, memory: 256Mi }
+    limits: { cpu: "1", memory: 512Mi }
+  goMemLimit: 440MiB
+
+detector:
+  replicas: 1
+  cacheStorage: 10Gi
+  resources:
+    requests: { cpu: 500m, memory: 1536Mi }
+    limits: { cpu: "2", memory: 2Gi }
+  goMemLimit: 1750MiB
+  # Time to save a final checkpoint per partition on shutdown.
+  terminationGracePeriodSeconds: 45
+
+correlator:
+  replicas: 1
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: "1", memory: 384Mi }
+  goMemLimit: 320MiB
+
+api:
+  replicas: 2
+  publicBaseURL: https://api.example.org
+  oidc:
+    issuer: https://id.example.org/realms/bgp
+    discoveryURL: http://keycloak:8080/realms/bgp
+    audience: bgp-api
+  resources:
+    requests: { cpu: 100m, memory: 64Mi }
+    limits: { cpu: "1", memory: 128Mi }
+  goMemLimit: 100MiB
+  service:
+    type: ClusterIP
+    port: 8000
+
+refdata:
+  schedule: "17 3 * * *"
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: "1", memory: 384Mi }
+  goMemLimit: 320MiB
+
+routinator:
+  storage: 2Gi
+  resources:
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { cpu: "1", memory: 1Gi }
+
+keycloak:
+  # The browser-facing address; tokens carry it as their issuer.
+  hostname: https://id.example.org
+  # false in production: TLS is terminated in front of Keycloak.
+  httpEnabled: true
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { cpu: "2", memory: 1Gi }
+  service:
+    type: ClusterIP
+    port: 8080
+
+# ---- Scaling -------------------------------------------------------------------
+autoscaling:
+  # KEDA scales consumers on Kafka consumer lag (KEDA must be installed).
+  keda:
+    enabled: true
+    normalizer: { enabled: true, max: 6, lagThreshold: "5000" }
+    correlator: { enabled: true, max: 6, lagThreshold: "500" }
+    # Off by default: every rebalance makes detector pods reload checkpoints.
+    detector: { enabled: false, max: 6, lagThreshold: "20000" }
+  # CPU-based autoscaling for the API (export workers share one queue).
+  api:
+    enabled: true
+    min: 2
+    max: 6
+    cpu: 70
+
+# ---- Network policies ----------------------------------------------------------
+networkPolicies:
+  enabled: true
+  # Destinations for Kafka, PostgreSQL and MongoDB when they run outside the
+  # cluster; narrow these to the managed services' addresses.
+  externalCIDRs: ["0.0.0.0/0"]
+  # Namespace of the KEDA operator, which reads consumer lag from Kafka.
+  kedaNamespace: keda

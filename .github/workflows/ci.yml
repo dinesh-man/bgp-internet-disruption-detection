@@ -81,9 +81,7 @@ jobs:
       - name: Database integration tests (race)
         run: |
           set -o pipefail
-          make test-integration-db TESTFLAGS=-v \
-            GOOSE='go run -tags="no_clickhouse no_libsql no_mssql no_mysql no_sqlite3 no_vertica no_ydb" github.com/pressly/goose/v3/cmd/goose@v3.30.2' \
-            2>&1 | tee integration.log
+          make test-integration-db TESTFLAGS=-v 2>&1 | tee integration.log
           # A test skips when its configuration is missing; in CI that is a failure.
           if grep -- '--- SKIP' integration.log; then echo "integration tests were skipped; check the job's environment" && exit 1; fi
 
@@ -187,9 +185,32 @@ jobs:
             image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
             bgp-disruption/keycloak:${{ github.sha }}
 
-  compose:
+  # Deployment definitions, checked statically (no cluster): the compose file, and the
+  # Helm chart rendered with each values file, validated against Kubernetes schemas
+  # and security policies; then both must give every service the same environment.
+  deploy:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install Helm (pinned, checksum verified)
+        run: |
+          curl -fsSLo /tmp/helm.tgz https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz
+          echo "6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656  /tmp/helm.tgz" | sha256sum -c -
+          tar -xzf /tmp/helm.tgz -C /tmp linux-amd64/helm
+          sudo install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
+
       - name: Validate compose file
-        run: docker compose -f deploy/compose.yaml config --quiet
+        run: |
+          mkdir -p bin
+          docker compose -f deploy/compose.yaml config --format json > bin/compose.json
+
+      - name: Lint and render the chart; validate schemas and policies
+        run: make chart-lint
+
+      - name: Compose and the chart give every service the same environment
+        run: make chart-drift COMPOSE_JSON=bin/compose.json

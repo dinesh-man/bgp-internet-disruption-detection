@@ -113,7 +113,7 @@ make passkey-invite
 
 Keycloak's event log records sign-ins, enrolments and failures (90 days). Self-registration with approval and sign-in with GitHub are [future work](../README.md#future-work).
 
-`make up` creates the scripts clients' signing key once (`make keycloak-key`, into the git-ignored `deploy/keycloak/dev/`); Keycloak receives only its certificate. The realm — scopes, roles, clients, the passkey login flow and the demo user — is configured in [`deploy/keycloak/realm-bgp.json`](../deploy/keycloak/realm-bgp.json), imported when Keycloak starts with an empty database.
+`make up` creates the scripts clients' signing key once (`make keycloak-key`, into the git-ignored `deploy/keycloak/dev/`); Keycloak receives only its certificate. The realm — scopes, roles, clients, the passkey login flow and the demo user — is configured in [`deploy/helm/bgp/files/realm-bgp.json`](../deploy/helm/bgp/files/realm-bgp.json), imported when Keycloak starts with an empty database.
 
 ## Exports
 
