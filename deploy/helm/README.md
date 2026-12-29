@@ -18,14 +18,6 @@ Compose stays the everyday development environment. Kubernetes is the production
 
 `helm` and `kubectl` run in a throwaway dev container with the kubeconfig mounted read-only, so nothing is installed on the host. The namespace enforces the Pod Security **restricted** level.
 
-Measured on Docker Desktop (7.7 GB, Apple silicon):
-
-| | |
-|---|---|
-| First install | Every pod ready within a minute, without restarts, except the detector, whose first start downloads about 3.3 GB of RIS snapshots (RIPE served about 1.5 MB/s, so about 50 minutes); Routinator's first validation takes 15–20 minutes |
-| Reinstall (`make k8s-down`, then `make k8s-up`; volumes kept) | 97 seconds to everything ready; the detector restores its 1.56 million prefixes from its checkpoint |
-| Memory | Platform 3.9 GB with the detector loaded, KEDA 0.14 GB; Docker Desktop's VM 5.0 GB in use in total, Kubernetes included |
-
 ## How a release starts
 
 Everything is created at once, and each pod waits, in init containers, for what it needs instead of crash-looping:

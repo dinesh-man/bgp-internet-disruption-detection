@@ -47,6 +47,7 @@ New to BGP? **[docs/concepts.md](docs/concepts.md)** explains it with the exampl
 | [How it works](#how-it-works) | Architecture, data flow and service responsibilities |
 | [API](#api) | REST API, authentication and Swagger UI |
 | [Local development](#local-development) | Run the complete stack using Docker Desktop |
+| [Deployment](#deployment) | Kubernetes deployment with one Helm chart for every environment |
 | [Existing tools](#existing-tools) | How this project relates to existing platforms |
 | [Engineering and security](#engineering-and-security) | Testing, reliability and security practices |
 | [Technical Documentation](#technical-documentation) | Architecture, API, data sources, ADRs and benchmarks |
@@ -318,10 +319,6 @@ make replay EVENT=egypt-2011
 
 The validator checks for the loss of routing visibility across Egyptian networks around 22:13 UTC. Review the [recorded results](validation/results/egypt-2011.json) or repeat the replay to compare evidence hashes. Replay incidents do not appear in the live API.
 
-### Kubernetes
-
-The production deployment is one Helm chart for every environment, with only the values differing. To try it locally, enable Kubernetes (kubeadm) in Docker Desktop, stop Compose with `make down`, then run `make k8s-up`. The API, Keycloak and Mailpit keep the same addresses, and `make k8s-down` removes everything. See the [chart's guide](deploy/helm/README.md).
-
 ### Development and testing
 
 Run `make dev-up` first if the development container is not already running.
@@ -345,6 +342,16 @@ make help                   # List available commands
 | PostgreSQL and MongoDB | `localhost:5433` (database `bgp`) and `localhost:27018` (database `evidence`) |
 
 Local Kafka retention is capped at about 1.5 GiB to limit disk usage. Infrastructure passwords in [deploy/compose.yaml](deploy/compose.yaml) are for development only and can be overridden in `deploy/.env`.
+
+[↑ Back to top](#bgp-internet-disruption-detection)
+
+## Deployment
+
+The platform deploys to Kubernetes with one Helm chart for every environment. Only the values file changes: locally and in staging the chart also runs Kafka, PostgreSQL and MongoDB, while production uses managed services. Every pod waits for what it needs before starting, services run only on the database schema their release expects, and pods meet the Pod Security "restricted" level. KEDA scales the Kafka consumers on their backlog.
+
+To try it on your machine, enable Kubernetes (kubeadm) in Docker Desktop, stop Compose with `make down`, then run `make k8s-up`. The API, Keycloak and Mailpit keep the same addresses, and `make k8s-down` removes everything.
+
+The [deployment guide](deploy/helm/README.md) covers the chart, the start-up order, production Secrets and the checks CI runs.
 
 [↑ Back to top](#bgp-internet-disruption-detection)
 
