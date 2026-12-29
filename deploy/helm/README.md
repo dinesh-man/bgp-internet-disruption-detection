@@ -75,4 +75,4 @@ The logins and their permissions are those of [`files/postgres-logins.sh`](bgp/f
 - `helm lint --strict` with each values file;
 - schema validation of the rendered manifests (kubeconform, KEDA's CRDs included);
 - policy rules (kube-linter): non-root, read-only root, limits, probes, no `latest` images;
-- **drift check** ([`cmd/driftcheck`](../../cmd/driftcheck/)): every service must get the same environment, names and values, from Compose and from the chart with local values; the only exception is the scripts certificate, which differs per machine.
+- **drift check** ([`cmd/driftcheck`](../../cmd/driftcheck/)): every service must get the same environment, names and values, from Compose and from the chart with local values; the only exception is the scripts certificate, created per machine by `make keycloak-key`.

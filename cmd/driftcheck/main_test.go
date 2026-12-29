@@ -78,11 +78,11 @@ func TestChartEnvResolvesSecretsAndSkipsInitContainers(t *testing.T) {
 func TestCompare(t *testing.T) {
 	compose := map[string]map[string]string{
 		"api":      {"LOG_LEVEL": "info", "POSTGRES_URL": "a", "ONLY_COMPOSE": "x"},
-		"keycloak": {"BGP_SCRIPTS_CERT": "machine-a"},
+		"keycloak": {}, // no make keycloak-key on this machine (CI)
 	}
 	chart := map[string]map[string]string{
 		"api":      {"LOG_LEVEL": "debug", "POSTGRES_URL": "a", "ONLY_CHART": "y"},
-		"keycloak": {"BGP_SCRIPTS_CERT": "machine-b"},
+		"keycloak": {"BGP_SCRIPTS_CERT": "ci"},
 	}
 	got := strings.Join(compare(compose, chart), "\n")
 	for _, want := range []string{
@@ -96,6 +96,6 @@ func TestCompare(t *testing.T) {
 		}
 	}
 	if strings.Contains(got, "BGP_SCRIPTS_CERT") {
-		t.Errorf("BGP_SCRIPTS_CERT should be compared by name only:\n%s", got)
+		t.Errorf("BGP_SCRIPTS_CERT is per machine and must not be compared:\n%s", got)
 	}
 }
