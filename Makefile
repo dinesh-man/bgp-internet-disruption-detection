@@ -3,7 +3,7 @@ SERVICES := ingestor refdata normalizer detector correlator api
 VERSION  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
 
 .DEFAULT_GOAL := help
-.PHONY: help build test test-race test-integration vet fmt fmt-check lint vuln tidy check generate proto-lint api-generate api-lint api-swagger-ui keycloak-key token passkey-invite \
+.PHONY: help build test test-race test-integration test-integration-db coverage-report vet fmt fmt-check lint vuln tidy check generate proto-lint api-generate api-lint api-swagger-ui keycloak-key token passkey-invite \
 	up down logs migrate migrate-status refdata replay replay-clean image dev-up dev-shell dev-down
 
 help: ## Show available targets
@@ -17,12 +17,35 @@ build: ## Build every program in cmd/ into bin/
 test: ## Run unit tests
 	go test ./...
 
-test-race: ## Run unit tests with the race detector
-	go test -race ./...
+test-race: ## Run unit tests with the race detector (coverage in coverage.unit.out)
+	go test -race -coverprofile=coverage.unit.out ./...
 
-test-integration: ## Migrate the test database, then run integration tests (make up first)
-	goose -dir migrations postgres "$$POSTGRES_TEST_MIGRATOR_URL" up
-	go test -race -count=1 -p 1 -tags integration ./... # -p 1: packages share the test database
+# Integration tests come in three groups, selected by build tags: database tests
+# (tag integration; PostgreSQL and MongoDB, what CI runs), plus kafka and keycloak.
+# -p 1: packages share the test database. GOOSE and TESTFLAGS can be overridden (CI does).
+GOOSE     ?= goose
+TESTFLAGS ?=
+# Packages with database integration tests, found by their build line, so the unit
+# tests of every other package (run by test-race) are not repeated.
+DB_TEST_PKGS = $(addprefix ./,$(sort $(dir $(shell grep -rlx '//go:build integration' --include='*_test.go' internal))))
+
+test-integration: ## Migrate the test database, then run every integration test group (make up first)
+	$(GOOSE) -dir migrations postgres "$$POSTGRES_TEST_MIGRATOR_URL" up
+	go test -race -count=1 -p 1 -tags integration,kafka,keycloak $(TESTFLAGS) ./...
+
+test-integration-db: ## Migrate the test database, then run the database integration tests, as CI does (coverage in coverage.integration.out)
+	$(GOOSE) -dir migrations postgres "$$POSTGRES_TEST_MIGRATOR_URL" up
+	go test -race -count=1 -p 1 -tags integration -coverprofile=coverage.integration.out $(TESTFLAGS) $(DB_TEST_PKGS)
+
+coverage-report: ## Print coverage per package and in total as a Markdown table, e.g. make coverage-report PROFILE=coverage.unit.out
+	@test -f "$(PROFILE)" || { echo "usage: make coverage-report PROFILE=<file> (written by make test-race or make test-integration-db)"; exit 1; }
+	@echo "| Package | Coverage |"; echo "|---|---:|"
+	@awk -v mod="$$(go list -m)/" 'NR > 1 { n[$$1] = $$2; if ($$3 > 0) hit[$$1] = 1 } \
+		END { for (b in n) { p = b; sub(/:.*/, "", p); sub(/\/[^\/]*$$/, "", p); if (index(p, mod) == 1) p = substr(p, length(mod) + 1); \
+			s[p] += n[b]; if (b in hit) c[p] += n[b] } \
+		for (p in s) printf "| %s | %.1f%% |\n", p, s[p] ? 100 * c[p] / s[p] : 0 }' "$(PROFILE)" | sort
+	@awk 'NR > 1 { n[$$1] = $$2; if ($$3 > 0) hit[$$1] = 1 } END { for (b in n) { t += n[b]; if (b in hit) c += n[b] } \
+		printf "| **Total** | **%.1f%%** |\n", t ? 100 * c / t : 0 }' "$(PROFILE)"
 
 # API contract tooling (pinned): api/openapi.yaml is the source of truth.
 OAPI_CODEGEN       := go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.9.0
@@ -48,8 +71,8 @@ api-swagger-ui: ## Refresh the Swagger UI assets served at /docs (npm verifies t
 api-lint: ## Lint the OpenAPI contract
 	$(REDOCLY) lint --config api/redocly.yaml api/openapi.yaml
 
-vet: ## Run go vet
-	go vet ./...
+vet: ## Run go vet, integration tests included (so CI compiles the groups it does not run)
+	go vet -tags integration,kafka,keycloak ./...
 
 fmt: ## Format code
 	gofmt -s -w .

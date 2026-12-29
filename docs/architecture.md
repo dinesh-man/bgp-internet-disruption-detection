@@ -277,12 +277,22 @@ Subfolders inside a component exist only for `testdata/` (fixtures).
 | Unit, fuzz, benchmark | `*_test.go` next to the code | `make test` |
 | Fixtures | `<package>/testdata/` | — |
 | Detection regression (every commit, in CI) | `validation/fixtures/<event>/`: small excerpts of real events; golden-file tests in `internal/detector` and `internal/correlator` | `make test`; after an intended change, `go test ./internal/detector ./internal/correlator -update` and review the diff |
-| Integration (against the compose Kafka, PostgreSQL and MongoDB) | `<package>/integration_test.go`, build tag `integration` | `make up`, then `make dev-test-integration` (migrates the `bgp_test` database first) |
+| Integration (against the compose infrastructure) | `<package>/integration_test.go` (Keycloak: `keycloak_integration_test.go`), in three groups by build tag, below | `make up`, then `make dev-test-integration` for every group (migrates the `bgp_test` database first) |
 | Historical replay and validation | `validation/events/`, `cmd/replay`, `cmd/validate` | `make replay EVENT=<name>` ([validation.md](validation.md)) |
 
 Full MRT archives are never committed: the regression excerpts (2.7 MB in total) are cut from them with `cmd/excerpt`, and the replays download the archive files they need.
 
-**Detection regression.** CI runs no Kafka or databases, so detection is checked in-process on excerpts of two real events, chained through reviewed golden files: the detector test builds from the excerpt's snapshots, applies its update files in time order and compares the anomalies with `anomalies.txt` (also saved as `anomalies.binpb`); the correlator test feeds that file to the correlator and compares the incidents and evidence hashes with `incidents.txt`, and checks the event's documented expectations (the YouTube hijack; Egypt's country incident and named networks) so a failure says what is missing. Both take well under a second. Changing the hold time from 60 to 90 seconds, for example, fails at the first differing anomaly. An excerpt keeps a sample of each relevant network's prefixes plus the 200 most widely seen prefixes, so full-table peers can still be recognised and the share-based rules behave as on the whole network.
+**Integration test groups.** Each test file's build line puts it in one group, so CI runs the critical group quickly without starting everything:
+
+| Group | Build tags | Covers | Runs in CI |
+|---|---|---|---|
+| Database | `integration` | API repositories (incidents, evidence, statistics, exports and the export worker's job claiming), correlator store and country rollup, refdata loads, and the permissions each login must not have; PostgreSQL and MongoDB | Yes, job `integration`: the two databases start from the compose file (official images, nothing built), `make test-integration-db` runs only the packages with database tests (about 15 seconds), and any skipped test fails the job, so missing configuration cannot pass silently |
+| Kafka | `integration && kafka` | ingestor, normalizer and detector against a real broker | No (`make dev-test-integration`) |
+| Keycloak | `integration && keycloak` | The identity provider's rules: client secrets, foreign keys, replayed assertions and the password grant refused; no password field | No (`make dev-test-integration`) |
+
+`go vet` and `golangci-lint` compile and lint all three groups on every commit, so the groups CI does not run still cannot break unnoticed. Coverage of the unit tests and of the database integration packages is written to each CI run's summary, per package (report only, no threshold).
+
+**Detection regression.** CI runs no Kafka, so detection is checked in-process on excerpts of two real events, chained through reviewed golden files: the detector test builds from the excerpt's snapshots, applies its update files in time order and compares the anomalies with `anomalies.txt` (also saved as `anomalies.binpb`); the correlator test feeds that file to the correlator and compares the incidents and evidence hashes with `incidents.txt`, and checks the event's documented expectations (the YouTube hijack; Egypt's country incident and named networks) so a failure says what is missing. Both take well under a second. Changing the hold time from 60 to 90 seconds, for example, fails at the first differing anomaly. An excerpt keeps a sample of each relevant network's prefixes plus the 200 most widely seen prefixes, so full-table peers can still be recognised and the share-based rules behave as on the whole network.
 
 ## 9. Development and deployment
 
