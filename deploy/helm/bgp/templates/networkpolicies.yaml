@@ -1,0 +1,145 @@
+{{- if .Values.networkPolicies.enabled }}
+{{- /*
+Default deny, then only the connections below. Each entry produces the receiver's
+ingress rule and every sender's egress rule, so the two always agree. When Kafka,
+PostgreSQL or MongoDB run outside the cluster, senders may reach them only on their
+port at networkPolicies.externalCIDRs.
+*/}}
+{{- $v := .Values }}
+{{- $connections := list
+  (dict "to" "kafka" "ports" (list 9092 9093) "from" (list "kafka" "ingestor" "normalizer" "detector" "correlator" "kafka-topics") "inCluster" $v.kafka.enabled "fromKeda" true)
+  (dict "to" "postgres" "ports" (list 5432) "from" (list "db-logins" "migrate" "refdata" "normalizer" "detector" "correlator" "api" "keycloak") "inCluster" $v.postgresql.enabled)
+  (dict "to" "mongo" "ports" (list 27017) "from" (list "mongo-init" "correlator" "api") "inCluster" $v.mongodb.enabled)
+  (dict "to" "routinator" "ports" (list 8323) "from" (list "detector") "inCluster" true)
+  (dict "to" "keycloak" "ports" (list 8080 9000) "from" (list "api") "inCluster" true)
+}}
+{{- if $v.mailpit.enabled }}
+{{- $connections = append $connections (dict "to" "mailpit" "ports" (list 1025) "from" (list "keycloak") "inCluster" true) }}
+{{- end }}
+{{- /* Reachable from anywhere (browsers, scripts, the load balancer). */}}
+{{- $public := dict "api" (list 8000) "keycloak" (list 8080) }}
+{{- if $v.mailpit.enabled }}{{- $_ := set $public "mailpit" (list 8025) }}{{- end }}
+{{- /* Internet destinations: RIS Live and archives, registries, RPKI repositories, mail. */}}
+{{- $internet := dict "ingestor" (list 443) "detector" (list 443) "refdata" (list 443) "routinator" (list 443 873) }}
+{{- if not $v.mailpit.enabled }}{{- $_ := set $internet "keycloak" (list 25 465 587) }}{{- end }}
+{{- $senders := list "kafka" "ingestor" "normalizer" "detector" "correlator" "api" "refdata" "migrate" "keycloak" "routinator" "kafka-topics" "db-logins" "mongo-init" }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  labels:
+    {{- include "bgp.labels" (dict "root" . "name" "network") | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  labels:
+    {{- include "bgp.labels" (dict "root" . "name" "network") | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: kube-system }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+{{- range $c := $connections }}
+{{- if $c.inCluster }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ingress-{{ $c.to }}
+  labels:
+    {{- include "bgp.labels" (dict "root" $ "name" "network") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: {{ $c.to }} }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- range $c.from }}
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: {{ . }} }
+        {{- end }}
+        {{- if $c.fromKeda }}
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: {{ $v.networkPolicies.kedaNamespace }} }
+        {{- end }}
+      ports:
+        {{- range $c.ports }}
+        - { protocol: TCP, port: {{ . }} }
+        {{- end }}
+{{- end }}
+{{- end }}
+{{- range $name, $ports := $public }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ingress-public-{{ $name }}
+  labels:
+    {{- include "bgp.labels" (dict "root" $ "name" "network") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: {{ $name }} }
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        {{- range $ports }}
+        - { protocol: TCP, port: {{ . }} }
+        {{- end }}
+{{- end }}
+{{- range $sender := $senders }}
+{{- $rules := list }}
+{{- range $c := $connections }}
+{{- if has $sender $c.from }}
+{{- $rules = append $rules $c }}
+{{- end }}
+{{- end }}
+{{- $web := get $internet $sender }}
+{{- if or $rules $web }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-{{ $sender }}
+  labels:
+    {{- include "bgp.labels" (dict "root" $ "name" "network") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: {{ $sender }} }
+  policyTypes: [Egress]
+  egress:
+    {{- range $c := $rules }}
+    - to:
+        {{- if $c.inCluster }}
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: {{ $c.to }} }
+        {{- else }}
+        {{- range $v.networkPolicies.externalCIDRs }}
+        - ipBlock: { cidr: {{ . }} }
+        {{- end }}
+        {{- end }}
+      ports:
+        {{- range $c.ports }}
+        - { protocol: TCP, port: {{ . }} }
+        {{- end }}
+    {{- end }}
+    {{- if $web }}
+    - to:
+        - ipBlock: { cidr: 0.0.0.0/0 }
+      ports:
+        {{- range $web }}
+        - { protocol: TCP, port: {{ . }} }
+        {{- end }}
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

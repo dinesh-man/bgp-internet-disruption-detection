@@ -1,0 +1,17 @@
+BGP Internet Disruption Detection {{ .Chart.Version }} is installing in namespace {{ .Release.Namespace }}.
+
+Pods wait for what they need (migrations, topics, logins) before starting, so the
+first install settles on its own. The detector's first start downloads about 3.5 GB
+of RIS snapshots and takes several minutes; Routinator's first validation 15-20.
+
+  kubectl -n {{ .Release.Namespace }} get pods
+{{- if eq .Values.api.service.type "LoadBalancer" }}
+
+  API and Swagger UI:  http://localhost:{{ .Values.api.service.port }}/docs
+{{- end }}
+{{- if ne .Values.keycloak.service.type "ClusterIP" }}
+  Keycloak:            http://localhost:{{ .Values.keycloak.service.port }}
+{{- end }}
+{{- if .Values.mailpit.enabled }}
+  Mailpit:             http://localhost:8025
+{{- end }}

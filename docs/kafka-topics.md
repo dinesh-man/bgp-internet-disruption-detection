@@ -39,7 +39,7 @@ Most topics carry **events** — every record matters, and old ones expire. Netw
 
 Retention is a topic setting, defined where topics are created — never in service code — so the same images run everywhere.
 
-| Topic | Partitions | Local (compose `kafka-init`) | Production (Helm topic definitions, future work) |
+| Topic | Partitions | Local (compose `kafka-init`; the chart's `values-local.yaml`) | Production (the chart's `values.yaml`) |
 |---|---|---|---|
 | `routing.raw` | 6 | `retention.bytes` 256 MiB per partition (≈1.5 GiB total), `retention.ms` 6 h, `segment.bytes` 64 MiB | `retention.ms` 24 h, no size cap; broker disk sized from measured rate × 24 h × replication factor + headroom; alerts on disk usage and consumer lag |
 | `routing.normalized` | 6 | Same as `routing.raw` | Same as `routing.raw` |

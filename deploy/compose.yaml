@@ -177,22 +177,25 @@ services:
       API_DB_PASSWORD: ${API_DB_PASSWORD:-api-local-only}
       KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-keycloak-db-local-only}
     volumes:
-      - ./postgres-logins.sh:/postgres-logins.sh:ro
+      - ./helm/bgp/files/postgres-logins.sh:/postgres-logins.sh:ro
 
-  # Applies pending migrations/ with the migrator login, then exits (a Helm
-  # pre-install/pre-upgrade Job in production). Services start only after it succeeds.
+  # Applies pending migrations/ (built into cmd/migrate) with the migrator login,
+  # then exits (a Job in Kubernetes). Services start only after it succeeds.
   migrate:
     <<: *go-service
     restart: "no"
     build:
       <<: *go-build
-      target: migrate
+      args:
+        SERVICE: migrate
     image: bgp-disruption/migrate:local
+    command: ["up"]
     depends_on:
       db-logins:
         condition: service_completed_successfully
     environment:
-      GOOSE_DBSTRING: postgres://migrator:${MIGRATOR_DB_PASSWORD:-migrator-local-only}@postgres:5432/bgp?sslmode=disable
+      POSTGRES_URL: postgres://migrator:${MIGRATOR_DB_PASSWORD:-migrator-local-only}@postgres:5432/bgp?sslmode=disable
+      LOG_LEVEL: info
 
   # Daily reference-data job (a Kubernetes CronJob in production): runs once and exits.
   refdata:
@@ -357,7 +360,7 @@ services:
       CORRELATOR_MONGO_PASSWORD: ${CORRELATOR_MONGO_PASSWORD:-correlator-mongo-local-only}
       API_MONGO_PASSWORD: ${API_MONGO_PASSWORD:-api-mongo-local-only}
     volumes:
-      - ./mongo-init.js:/mongo-init.js:ro
+      - ./helm/bgp/files/mongo-init.js:/mongo-init.js:ro
 
   correlator:
     <<: *go-service
@@ -457,7 +460,7 @@ services:
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-keycloak-admin-local-only}
       JAVA_OPTS_KC_HEAP: -XX:MaxRAMPercentage=60
     volumes:
-      - ./keycloak/realm-bgp.json:/opt/keycloak/data/import/realm-bgp.json:ro
+      - ./helm/bgp/files/realm-bgp.json:/opt/keycloak/data/import/realm-bgp.json:ro
     ports:
       - "8180:8080"              # login pages and admin console: http://localhost:8180
     healthcheck:
@@ -506,7 +509,7 @@ services:
       db-logins:
         condition: service_completed_successfully
     environment:
-      GOOSE_DBSTRING: postgres://migrator:${MIGRATOR_DB_PASSWORD:-migrator-local-only}@postgres:5432/bgp_replay?sslmode=disable
+      POSTGRES_URL: postgres://migrator:${MIGRATOR_DB_PASSWORD:-migrator-local-only}@postgres:5432/bgp_replay?sslmode=disable
 
   # Copies the current reference data into bgp_replay (names and countries come from
   # today's registry — a documented limitation for historical events).

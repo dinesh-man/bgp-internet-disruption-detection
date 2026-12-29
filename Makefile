@@ -4,10 +4,11 @@ VERSION  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
 
 .DEFAULT_GOAL := help
 .PHONY: help build test test-race test-integration test-integration-db coverage-report vet fmt fmt-check lint vuln tidy check generate proto-lint api-generate api-lint api-swagger-ui keycloak-key token passkey-invite \
-	up down logs migrate migrate-status refdata replay replay-clean image dev-up dev-shell dev-down
+	up down logs migrate migrate-status refdata replay replay-clean image dev-up dev-shell dev-down \
+	chart-lint chart-drift chart-check k8s-check k8s-up k8s-status k8s-logs k8s-down
 
 help: ## Show available targets
-	@grep -E '^[a-zA-Z_%-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "} {printf "  %-18s %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z0-9_%-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "} {printf "  %-18s %s\n", $$1, $$2}'
 
 # ---- Go targets: run inside the dev container (make dev-shell) or in CI ----
 
@@ -22,19 +23,19 @@ test-race: ## Run unit tests with the race detector (coverage in coverage.unit.o
 
 # Integration tests come in three groups, selected by build tags: database tests
 # (tag integration; PostgreSQL and MongoDB, what CI runs), plus kafka and keycloak.
-# -p 1: packages share the test database. GOOSE and TESTFLAGS can be overridden (CI does).
-GOOSE     ?= goose
+# -p 1: packages share the test database. TESTFLAGS can be overridden (CI does).
 TESTFLAGS ?=
+MIGRATE_TEST_DB = POSTGRES_URL="$$POSTGRES_TEST_MIGRATOR_URL" go run ./cmd/migrate up
 # Packages with database integration tests, found by their build line, so the unit
 # tests of every other package (run by test-race) are not repeated.
 DB_TEST_PKGS = $(addprefix ./,$(sort $(dir $(shell grep -rlx '//go:build integration' --include='*_test.go' internal))))
 
 test-integration: ## Migrate the test database, then run every integration test group (make up first)
-	$(GOOSE) -dir migrations postgres "$$POSTGRES_TEST_MIGRATOR_URL" up
+	$(MIGRATE_TEST_DB)
 	go test -race -count=1 -p 1 -tags integration,kafka,keycloak $(TESTFLAGS) ./...
 
 test-integration-db: ## Migrate the test database, then run the database integration tests, as CI does (coverage in coverage.integration.out)
-	$(GOOSE) -dir migrations postgres "$$POSTGRES_TEST_MIGRATOR_URL" up
+	$(MIGRATE_TEST_DB)
 	go test -race -count=1 -p 1 -tags integration -coverprofile=coverage.integration.out $(TESTFLAGS) $(DB_TEST_PKGS)
 
 coverage-report: ## Print coverage per package and in total as a Markdown table, e.g. make coverage-report PROFILE=coverage.unit.out
@@ -46,6 +47,27 @@ coverage-report: ## Print coverage per package and in total as a Markdown table,
 		for (p in s) printf "| %s | %.1f%% |\n", p, s[p] ? 100 * c[p] / s[p] : 0 }' "$(PROFILE)" | sort
 	@awk 'NR > 1 { n[$$1] = $$2; if ($$3 > 0) hit[$$1] = 1 } END { for (b in n) { t += n[b]; if (b in hit) c += n[b] } \
 		printf "| **Total** | **%.1f%%** |\n", t ? 100 * c / t : 0 }' "$(PROFILE)"
+
+# Kubernetes chart checks (pinned tools, static only: no cluster). CI runs them;
+# locally use make chart-check, which also needs the host's docker for the drift check.
+CHART      := deploy/helm/bgp
+KUBECONFORM := go run github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0 -strict -summary \
+	-kubernetes-version 1.37.4 -schema-location default \
+	-schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+KUBE_LINTER := go run golang.stackrox.io/kube-linter/cmd/kube-linter@v0.8.3
+
+chart-lint: ## Lint the Helm chart, render it with each values file, validate schemas and policies (needs helm)
+	helm lint --strict $(CHART) -f $(CHART)/values-local.yaml
+	helm lint --strict $(CHART)
+	mkdir -p bin
+	helm template bgp $(CHART) --namespace bgp -f $(CHART)/values-local.yaml --set secrets.keycloak.scriptsCert=ci > bin/chart-local.yaml
+	helm template bgp $(CHART) --namespace bgp > bin/chart-production.yaml
+	$(KUBECONFORM) bin/chart-local.yaml bin/chart-production.yaml
+	$(KUBE_LINTER) lint bin/chart-local.yaml bin/chart-production.yaml
+
+chart-drift: ## Compare each service's environment in Compose and the chart (needs COMPOSE_JSON and chart-lint's output)
+	@test -f "$(COMPOSE_JSON)" || { echo "usage: make chart-drift COMPOSE_JSON=<docker compose config --format json output>"; exit 1; }
+	go run ./cmd/driftcheck $(COMPOSE_JSON) bin/chart-local.yaml
 
 # API contract tooling (pinned): api/openapi.yaml is the source of truth.
 OAPI_CODEGEN       := go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.9.0
@@ -161,11 +183,63 @@ replay-clean: ## Stop the replay services and delete replay data (live data is n
 	$(COMPOSE) exec -T mongo mongosh --quiet -u root -p $${MONGO_ROOT_PASSWORD:-mongo-root-local-only} --authenticationDatabase admin \
 		--eval 'db.getSiblingDB("evidence_replay").incidents.deleteMany({})' >/dev/null
 
-image: ## Build an image, e.g. make image SERVICE=ingestor (SERVICE=migrate for migrations)
+image: ## Build an image, e.g. make image SERVICE=ingestor (SERVICE=migrate for the migrations)
 	@test -n "$(SERVICE)" || (echo "usage: make image SERVICE=<name>" && exit 1)
-	docker build -f deploy/Dockerfile --target $(if $(filter migrate,$(SERVICE)),migrate,runtime) \
+	docker build -f deploy/Dockerfile --target runtime \
 		--build-arg SERVICE=$(SERVICE) --build-arg VERSION=$(VERSION) \
 		-t bgp-disruption/$(SERVICE):$(VERSION) .
+
+# ---- Kubernetes on Docker Desktop (Settings > Kubernetes > Enable, kubeadm) ----
+# The production deployment, tried locally on demand: the chart deploy/helm/bgp with
+# values-local.yaml (everything in the cluster). Compose and the cluster are used one
+# at a time. helm and kubectl run in a throwaway dev container with the kubeconfig
+# mounted read-only, so nothing is installed on the host.
+K8S_NAMESPACE ?= bgp
+K8S_CONTEXT   ?= docker-desktop
+# Docker Desktop's API server, as reached from inside a container.
+K8S_SERVER    ?= https://kubernetes.docker.internal:6443
+KEDA_VERSION  := 2.21.2
+K8S_RUN = $(COMPOSE) run --rm --no-deps -e KUBECACHEDIR=/tmp/kube-cache -v $(HOME)/.kube:/root/.kube:ro dev
+KUBECTL = $(K8S_RUN) kubectl --context $(K8S_CONTEXT) --server $(K8S_SERVER)
+HELM    = $(K8S_RUN) helm --kube-context $(K8S_CONTEXT) --kube-apiserver $(K8S_SERVER)
+
+chart-check: ## Run every chart check in the dev container, as CI does (static; no cluster needed)
+	mkdir -p bin
+	$(COMPOSE) config --format json > bin/compose.json
+	$(COMPOSE) exec -T dev make chart-lint chart-drift COMPOSE_JSON=bin/compose.json
+
+k8s-check:
+	@test -f $(HOME)/.kube/config || { echo "no kubeconfig: enable Kubernetes in Docker Desktop (Settings > Kubernetes)"; exit 1; }
+	@if $(COMPOSE) ps --status running --services 2>/dev/null | grep -qvxE '(dev)?'; then \
+		echo "the Compose stack is running; stop it first (make down): both at once exceed Docker Desktop's memory"; exit 1; fi
+
+k8s-up: k8s-check $(KEYCLOAK_KEY) ## Build the images and install the platform on Docker Desktop's Kubernetes (KEDA included)
+	$(COMPOSE) build migrate keycloak $(SERVICES)
+	$(HELM) upgrade --install keda keda --repo https://kedacore.github.io/charts --version $(KEDA_VERSION) \
+		--namespace keda --create-namespace --wait
+	@# Pod Security "restricted" is enforced: a pod that weakens the hardening is refused.
+	-@$(KUBECTL) create namespace $(K8S_NAMESPACE) >/dev/null 2>&1
+	$(KUBECTL) label namespace $(K8S_NAMESPACE) pod-security.kubernetes.io/enforce=restricted --overwrite
+	$(HELM) upgrade --install bgp deploy/helm/bgp --namespace $(K8S_NAMESPACE) \
+		-f deploy/helm/bgp/values-local.yaml \
+		--set-string secrets.keycloak.scriptsCert="$$(sed -n 's/^BGP_SCRIPTS_CERT=//p' $(KEYCLOAK_KEY))"
+	$(KUBECTL) -n $(K8S_NAMESPACE) wait --for=condition=Available deployment --all --timeout=15m
+	@echo "waiting for the detector (its first start downloads about 3.5 GB of snapshots)"
+	$(KUBECTL) -n $(K8S_NAMESPACE) rollout status statefulset/detector --timeout=30m
+	@$(MAKE) -s k8s-status
+
+k8s-status: ## Show the platform's pods, services, volumes and autoscalers on Docker Desktop's Kubernetes
+	$(KUBECTL) -n $(K8S_NAMESPACE) get pods,services,pvc,cronjobs,hpa
+	-@$(KUBECTL) -n $(K8S_NAMESPACE) get scaledobjects 2>/dev/null
+
+k8s-logs: ## Follow a component's logs in Kubernetes, e.g. make k8s-logs C=detector
+	@test -n "$(C)" || { echo "usage: make k8s-logs C=<component>"; exit 1; }
+	$(KUBECTL) -n $(K8S_NAMESPACE) logs -f --tail=100 --all-containers --prefix -l app.kubernetes.io/name=$(C)
+
+k8s-down: ## Uninstall the platform and KEDA (volumes are kept; K8S_PURGE=1 deletes them too)
+	-$(HELM) uninstall bgp --namespace $(K8S_NAMESPACE) --wait
+	-$(HELM) uninstall keda --namespace keda --wait
+	@if [ "$(K8S_PURGE)" = "1" ]; then $(KUBECTL) delete namespace $(K8S_NAMESPACE) keda --ignore-not-found; fi
 
 dev-up: ## Build and start the dev container
 	$(COMPOSE) up -d --build dev

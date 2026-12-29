@@ -1,0 +1,15 @@
+apiVersion: v2
+name: bgp
+description: >-
+  BGP Internet Disruption Detection: detects outages, possible hijacks and country-wide
+  loss of routing visibility from the global BGP feed. One chart for every environment;
+  only the values differ (values-local.yaml for Docker Desktop, values.yaml for production).
+type: application
+# Set by the release workflow to the release version.
+version: 0.0.0-dev
+appVersion: "0.0.0-dev"
+home: https://github.com/dinesh-man/bgp-internet-disruption-detection
+sources:
+  - https://github.com/dinesh-man/bgp-internet-disruption-detection
+annotations:
+  artifacthub.io/license: Apache-2.0

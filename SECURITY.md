@@ -20,7 +20,7 @@ Please report vulnerabilities privately through GitHub's [private vulnerability 
 | Resource limits | CPU and memory limits per service |
 | Pinned base images | Go toolchain by version; runtime image by digest |
 
-In Kubernetes the same rules apply through the pod security context: `runAsNonRoot`, `readOnlyRootFilesystem`, `allowPrivilegeEscalation: false`, all capabilities dropped, `seccompProfile: RuntimeDefault`, the Pod Security "restricted" level, and NetworkPolicies.
+In Kubernetes ([deploy/helm](deploy/helm/README.md)) the same rules apply through each pod's security context: `runAsNonRoot` with the images' own users, `readOnlyRootFilesystem` (except Kafka's image, used only locally and in staging, which writes its configuration at start-up), `allowPrivilegeEscalation: false`, all capabilities dropped and `seccompProfile: RuntimeDefault`. The local namespace enforces the Pod Security "restricted" level, so a pod that weakens this is refused. Network policies deny everything by default and allow only the connections the platform makes; only the ingestor, detector, refdata and Routinator may reach the internet. They need a network plugin that enforces them (Calico, Cilium, the managed clusters' defaults); Docker Desktop's Kubernetes does not. CI renders the chart and checks it against Kubernetes schemas and these rules (kube-linter), and fails if Compose and the chart would give any service a different environment.
 
 ### Code
 
@@ -105,8 +105,8 @@ In Kubernetes the same rules apply through the pod security context: `runAsNonRo
 
 | Area | Control | When |
 |---|---|---|
-| Kafka | TLS, SASL authentication, per-service ACLs | Kubernetes deployment |
-| Identity in production | Final login domain decided before users enrol (passkeys are bound to it); HTTPS; a mail service with SPF/DKIM for invitations; Keycloak's admin console not public and its administrators signing in with passkeys; no bootstrap password | Kubernetes deployment |
+| Kafka | TLS, SASL authentication, per-service ACLs | Next, in the Kubernetes deployment |
+| Identity in production | Final login domain decided before users enrol (passkeys are bound to it); HTTPS; a mail service with SPF/DKIM for invitations; Keycloak's admin console not public and its administrators signing in with passkeys; no bootstrap password | Production deployment |
 | Onboarding | Self-registration with approval: an account has no permissions until an administrator grants a role | When demand grows |
 | Identity | Sign in with GitHub as an alternative to passkeys (identity brokering) | Later |
 | Webhooks | HMAC-signed deliveries, SSRF protection (private and internal addresses refused, also at connection time), signing secrets encrypted at rest | With the webhook notifier |

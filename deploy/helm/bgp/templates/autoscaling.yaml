@@ -1,0 +1,61 @@
+{{- $keda := .Values.autoscaling.keda }}
+{{- if $keda.enabled }}
+{{- /* Consumers scale on Kafka consumer lag, at most one pod per partition. */}}
+{{- $consumers := dict
+  "normalizer" (dict "kind" "Deployment" "group" "normalizer" "topic" "routing.raw")
+  "correlator" (dict "kind" "Deployment" "group" "correlator" "topic" "routing.anomalies")
+  "detector" (dict "kind" "StatefulSet" "group" "detector" "topic" "routing.normalized") }}
+{{- range $name := list "normalizer" "correlator" "detector" }}
+{{- $settings := get $keda $name }}
+{{- if $settings.enabled }}
+{{- $consumer := get $consumers $name }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "bgp.labels" (dict "root" $ "name" $name) | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: {{ $consumer.kind }}
+    name: {{ $name }}
+  minReplicaCount: 1
+  maxReplicaCount: {{ $settings.max }}
+  triggers:
+    - type: kafka
+      metadata:
+        # KEDA runs in its own namespace: the in-cluster broker by its full name.
+        bootstrapServers: {{ ternary (printf "kafka.%s.svc:9092" $.Release.Namespace) $.Values.kafka.brokers $.Values.kafka.enabled | quote }}
+        consumerGroup: {{ $consumer.group }}
+        topic: {{ $consumer.topic }}
+        lagThreshold: {{ $settings.lagThreshold | quote }}
+        # Never more pods than partitions: extra consumers would sit idle.
+        allowIdleConsumers: "false"
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if .Values.autoscaling.api.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: api
+  labels:
+    {{- include "bgp.labels" (dict "root" . "name" "api") | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: api
+  minReplicas: {{ .Values.autoscaling.api.min }}
+  maxReplicas: {{ .Values.autoscaling.api.max }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.autoscaling.api.cpu }}
+{{- end }}
