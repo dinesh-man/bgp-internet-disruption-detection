@@ -1,4 +1,4 @@
-//go:build integration
+//go:build integration && kafka
 
 package detector
 
@@ -162,12 +162,14 @@ func createTopic(ctx context.Context, t *testing.T, cl *kgo.Client, name string)
 		t.Fatalf("create topic %s: error code %d", name, code)
 	}
 	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
 		del := kmsg.NewPtrDeleteTopicsRequest()
 		dt := kmsg.NewDeleteTopicsRequestTopic()
 		dt.Topic = &name
 		del.Topics = append(del.Topics, dt)
 		del.TopicNames = []string{name}
-		_, _ = del.RequestWith(context.Background(), cl)
+		_, _ = del.RequestWith(ctx, cl)
 	})
 }
 

@@ -2,6 +2,8 @@ version: "2"
 
 run:
   timeout: 5m
+  # Lint integration tests too, including the groups CI does not run.
+  build-tags: [integration, kafka, keycloak]
 
 formatters:
   enable:
