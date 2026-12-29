@@ -28,10 +28,9 @@ import (
 // main container has the same name.
 var services = []string{"ingestor", "normalizer", "detector", "correlator", "api", "refdata", "migrate", "keycloak"}
 
-// nameOnly lists variables whose values legitimately differ; only their presence is
-// compared. Each entry says why.
-var nameOnly = map[string]map[string]string{
-	"keycloak": {"BGP_SCRIPTS_CERT": "the certificate comes from make keycloak-key on each machine"},
+// perMachine lists variables that are not compared, each with the reason.
+var perMachine = map[string]map[string]string{
+	"keycloak": {"BGP_SCRIPTS_CERT": "created per machine by make keycloak-key; in Compose it comes from an optional env_file"},
 }
 
 func main() {
@@ -85,6 +84,9 @@ func compare(compose, chart map[string]map[string]string) []string {
 			continue
 		}
 		for _, key := range sortedKeys(want, got) {
+			if perMachine[svc][key] != "" {
+				continue
+			}
 			w, inCompose := want[key]
 			g, inChart := got[key]
 			switch {
@@ -92,7 +94,7 @@ func compare(compose, chart map[string]map[string]string) []string {
 				problems = append(problems, fmt.Sprintf("%s: %s is set in Compose but not in the chart", svc, key))
 			case !inCompose:
 				problems = append(problems, fmt.Sprintf("%s: %s is set in the chart but not in Compose", svc, key))
-			case w != g && nameOnly[svc][key] == "":
+			case w != g:
 				problems = append(problems, fmt.Sprintf("%s: %s is %q in Compose but %q in the chart", svc, key, w, g))
 			}
 		}
