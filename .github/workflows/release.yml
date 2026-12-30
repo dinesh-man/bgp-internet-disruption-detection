@@ -1,0 +1,137 @@
+name: release
+
+# Pressed by hand (Actions > release > Run workflow). Works out the next version,
+# rebuilds and scans only the components that changed since the previous release,
+# publishes their images and the Helm chart to ghcr.io, and creates the GitHub
+# Release. Nothing is deployed from here.
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version increase (the first release is always 0.1.0)
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      dry_run:
+        description: Plan, build and scan only; publish nothing
+        type: boolean
+        default: false
+
+permissions:
+  contents: write # the tag and the GitHub Release
+  packages: write # images and chart on ghcr.io
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  IMAGE_REPO: ghcr.io/${{ github.repository_owner }}/bgp-
+  CHART_REPO: oci://ghcr.io/${{ github.repository_owner }}/charts
+  TRIVY: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Release only from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "releases are made from main, not ${{ github.ref }}"
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # tags and history, to find what changed
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Check that CI passed on this commit
+        run: |
+          passed=$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?head_sha=${{ github.sha }}&status=success" --jq .total_count)
+          if [ "$passed" -eq 0 ]; then echo "CI has not passed on ${{ github.sha }}; release a commit with green CI"; exit 1; fi
+
+      - name: Install Helm (pinned, checksum verified)
+        run: |
+          curl -fsSLo /tmp/helm.tgz https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz
+          echo "6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656  /tmp/helm.tgz" | sha256sum -c -
+          tar -xzf /tmp/helm.tgz -C /tmp linux-amd64/helm
+          sudo install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
+
+      - name: Plan the release
+        run: |
+          previous=$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
+          args=(-bump "${{ inputs.bump }}" -out release/components.json -notes release/components.md -values deploy/helm/bgp/values.yaml)
+          mkdir -p release
+          if [ -n "$previous" ]; then
+            gh release download "$previous" --pattern components.json --dir previous
+            args+=(-previous-components previous/components.json)
+          fi
+          go run ./cmd/releaseplan "${args[@]}"
+          version=$(jq -r .version release/components.json)
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then echo "tag v$version already exists"; exit 1; fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "CHANGED=$(jq -r '[.components[] | select(.changed) | .name] | join(" ")' release/components.json)" >> "$GITHUB_ENV"
+          {
+            echo "## v$version${{ inputs.dry_run && ' (dry run: nothing published)' || '' }}"
+            echo
+            cat release/components.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Everything is built and scanned before anything is published.
+      - name: Build and scan the changed images
+        run: |
+          for c in $CHANGED; do
+            make image SERVICE="$c" VERSION="$VERSION" IMAGE_REPO="$IMAGE_REPO" REVISION="${{ github.sha }}"
+            # As in CI: Keycloak (built from the official image) fails only on findings that have a fix.
+            extra=()
+            if [ "$c" = keycloak ]; then extra=(--ignore-unfixed); fi
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" \
+              image --quiet --scanners vuln --severity HIGH,CRITICAL "${extra[@]}" --exit-code 1 "$IMAGE_REPO$c:$VERSION"
+          done
+
+      - name: Package the chart with every component's version
+        run: |
+          helm lint --strict deploy/helm/bgp
+          helm package deploy/helm/bgp --version "$VERSION" --app-version "$VERSION" --destination release
+          helm template bgp "release/bgp-$VERSION.tgz" | grep -E "image: \"?$IMAGE_REPO" | sort -u
+
+      - name: Publish the images
+        if: ${{ !inputs.dry_run }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
+          for c in $CHANGED; do docker push "$IMAGE_REPO$c:$VERSION"; done
+
+      - name: Publish the chart
+        if: ${{ !inputs.dry_run }}
+        run: |
+          echo "$GH_TOKEN" | helm registry login ghcr.io --username "${{ github.actor }}" --password-stdin
+          helm push "release/bgp-$VERSION.tgz" "$CHART_REPO"
+
+      # Last, so a failure before this point can simply be run again.
+      - name: Create the tag and the GitHub Release
+        if: ${{ !inputs.dry_run }}
+        run: |
+          {
+            echo "## Images"
+            echo
+            cat release/components.md
+            echo
+            echo "Only changed components get a new image; the others keep the version of the release in which they last changed."
+            echo
+            echo "## Helm chart"
+            echo
+            echo '```bash'
+            echo "helm install bgp $CHART_REPO/bgp --version $VERSION --namespace bgp --create-namespace -f your-values.yaml"
+            echo '```'
+            echo
+            echo "See [deploy/helm/README.md](https://github.com/${{ github.repository }}/blob/v$VERSION/deploy/helm/README.md) for values and Secrets."
+          } > release/notes.md
+          gh release create "v$VERSION" --target "${{ github.sha }}" --title "v$VERSION" \
+            --notes-file release/notes.md --generate-notes \
+            release/components.json "release/bgp-$VERSION.tgz"

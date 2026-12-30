@@ -67,9 +67,11 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM ${DISTROLESS} AS runtime
 ARG SERVICE
 ARG VERSION=dev
+ARG REVISION=unknown
 LABEL org.opencontainers.image.source="https://github.com/dinesh-man/bgp-internet-disruption-detection" \
       org.opencontainers.image.title="${SERVICE}" \
       org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=build /out/app /app
 # The only writable path, for services that need a cache (mounted as a volume;

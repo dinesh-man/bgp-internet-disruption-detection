@@ -11,6 +11,13 @@ ENV KC_DB=postgres \
 RUN /opt/keycloak/bin/kc.sh build
 
 FROM ${KEYCLOAK}
+ARG VERSION=dev
+ARG REVISION=unknown
+LABEL org.opencontainers.image.source="https://github.com/dinesh-man/bgp-internet-disruption-detection" \
+      org.opencontainers.image.title="keycloak" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${REVISION}" \
+      org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=build /opt/keycloak/ /opt/keycloak/
 USER 1000
 ENTRYPOINT ["/opt/keycloak/bin/kc.sh"]

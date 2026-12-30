@@ -98,8 +98,8 @@ In Kubernetes ([deploy/helm](deploy/helm/README.md)) the same rules apply throug
 |---|---|
 | Known vulnerabilities in code and dependencies | `govulncheck` in CI and `make check` |
 | Known vulnerabilities in images | Trivy scan in CI; the build fails on HIGH or CRITICAL findings in our images, and on such findings that have a fix in the Keycloak image (built from the official one) |
-| Dependency hygiene | Versions and images pinned (images by digest). We use the newest release that has been public for at least seven days — a fresh release is when a compromised or broken version is most often caught — unless a newer patch release fixes known vulnerabilities in what we run (Keycloak 26.8.4, adopted at four days old, removed eleven HIGH findings of 26.8.3) |
-| CI actions | Third-party GitHub Actions pinned to full commit SHAs |
+| Dependency hygiene | Third-party and base images are pinned by digest, the Go toolchain by version. Our own images are published by release version, built from those pinned bases and scanned with Trivy before publishing; each GitHub Release lists the component versions it contains. We use the newest release that has been public for at least seven days — a fresh release is when a compromised or broken version is most often caught — unless a newer patch release fixes known vulnerabilities in what we run (Keycloak 26.8.4, adopted at four days old, removed eleven HIGH findings of 26.8.3) |
+| CI actions | Third-party GitHub Actions pinned to full commit SHAs; only the release workflow may publish packages and create releases |
 
 ## Planned
 
