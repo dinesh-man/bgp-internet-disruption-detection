@@ -294,7 +294,7 @@ Usage, errors and settings: [docs/api.md](docs/api.md). Swagger UI is served fro
 
 Install Docker with Compose, Git and Make. The first detector startup downloads about **3.4 GB** of routing snapshots and takes several minutes. Later starts resume from a checkpoint. The stack connects to the live RIPE RIS feed, so it needs Internet access.
 
-From the repository root, start the detection pipeline, API and Keycloak:
+From the repository root, start the detection pipeline, API, Keycloak and monitoring:
 
 ```bash
 make up
@@ -307,6 +307,8 @@ curl -sS 'http://localhost:8000/v1/incidents?limit=5'
 ```
 
 The JSON response contains an `items` array. It can be empty until the live pipeline detects an incident. To inspect a result, use its `id` in `GET /v1/incidents/{id}/evidence` in Swagger UI.
+
+To watch the pipeline, open Grafana at [http://localhost:3000](http://localhost:3000), which starts on the platform dashboard, and Prometheus with its alert rules at [http://localhost:9090](http://localhost:9090).
 
 ### Replay a historical incident
 
@@ -338,8 +340,8 @@ make help                   # List available commands
 | API and Swagger UI | <http://localhost:8000/docs> |
 | Keycloak (realm `bgp`) | <http://localhost:8180> |
 | Mailpit, which catches the e-mail Keycloak sends | <http://localhost:8025> |
-| Grafana dashboard | <http://localhost:3000> |
-| Prometheus and alert rules | <http://localhost:9090> |
+| Grafana dashboard | [http://localhost:3000](http://localhost:3000) |
+| Prometheus and alert rules | [http://localhost:9090](http://localhost:9090) |
 | Metrics and readiness | ports 8081 to 8085 (`/metrics`, `/readyz`), one per service |
 | PostgreSQL and MongoDB | `localhost:5433` (database `bgp`) and `localhost:27018` (database `evidence`) |
 
@@ -383,6 +385,10 @@ Fuzz tests exercise parsers that handle untrusted routing data. CI runs the Go r
 ### Observability
 
 Every service exposes Prometheus metrics, and each Kafka consumer reports its own lag. Locally, Prometheus collects them and Grafana opens on a platform dashboard with one row per stage: health, ingestion from RIS Live, Kafka throughput and lag, normalizer, detector, correlator and API. Alert rules flag a service that is down, a lost RIS Live connection, stalled ingestion, growing lag, dead-letter records, API errors and stale RPKI data. In Kubernetes, the chart hands the same dashboard and rules to the cluster's own monitoring.
+
+![Grafana dashboard: service health and ingestion from RIS Live](docs/images/grafana-health-ingest.png)
+
+![Grafana dashboard: Kafka throughput and consumer lag, normalizer and detector](docs/images/grafana-kafka-detector.png)
 
 ### Security
 
