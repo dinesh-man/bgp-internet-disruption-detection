@@ -101,17 +101,31 @@ jobs:
           helm package deploy/helm/bgp --version "$VERSION" --app-version "$VERSION" --destination release
           helm template bgp "release/bgp-$VERSION.tgz" | grep -E "image: \"?$IMAGE_REPO" | sort -u
 
+      # A package's first push can be refused while ghcr.io creates it and links it
+      # to this repository; the retry then succeeds.
       - name: Publish the images
         if: ${{ !inputs.dry_run }}
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
-          for c in $CHANGED; do docker push "$IMAGE_REPO$c:$VERSION"; done
+          for c in $CHANGED; do
+            for attempt in 1 2 3 4 5; do
+              docker push "$IMAGE_REPO$c:$VERSION" && break
+              if [ "$attempt" -eq 5 ]; then exit 1; fi
+              echo "push of $c refused (attempt $attempt); retrying in $((attempt * 10)) seconds"
+              sleep $((attempt * 10))
+            done
+          done
 
       - name: Publish the chart
         if: ${{ !inputs.dry_run }}
         run: |
           echo "$GH_TOKEN" | helm registry login ghcr.io --username "${{ github.actor }}" --password-stdin
-          helm push "release/bgp-$VERSION.tgz" "$CHART_REPO"
+          for attempt in 1 2 3 4 5; do
+            helm push "release/bgp-$VERSION.tgz" "$CHART_REPO" && break
+            if [ "$attempt" -eq 5 ]; then exit 1; fi
+            echo "push of the chart refused (attempt $attempt); retrying in $((attempt * 10)) seconds"
+            sleep $((attempt * 10))
+          done
 
       # Last, so a failure before this point can simply be run again.
       - name: Create the tag and the GitHub Release
