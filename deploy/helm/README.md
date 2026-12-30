@@ -60,6 +60,24 @@ With `secrets.create: false`, create these Secrets in the release's namespace:
 
 The logins and their permissions are those of [`files/postgres-logins.sh`](bgp/files/postgres-logins.sh) and [`files/mongo-init.js`](bgp/files/mongo-init.js), created by the provider in production.
 
+## Releases
+
+Releases are made by hand: **Actions → release → Run workflow**, choosing `patch`, `minor` or `major` (the first release is `0.1.0`). `dry_run` plans, builds and scans without publishing anything. A release runs only on `main` after CI has passed on that commit, and:
+
+1. works out the next version and which components changed since the previous release ([`cmd/releaseplan`](../../cmd/releaseplan/), from each program's Go dependencies; `go.mod`, `go.sum` and the Dockerfile change every Go image; Keycloak by its folder);
+2. builds and scans (Trivy) only the changed images, and publishes them as `ghcr.io/dinesh-man/bgp-<component>:<version>`;
+3. publishes the chart as `oci://ghcr.io/dinesh-man/charts/bgp` with the same version, recording every component's image;
+4. creates the tag and the GitHub Release, listing each component's version.
+
+An unchanged component keeps the version of the release in which it last changed, so a release restarts only what changed and gaps such as `0.1.0` → `0.1.2` are normal. Preview a release locally with `go run ./cmd/releaseplan -bump patch` in the dev container.
+
+Install a release:
+
+```bash
+helm install bgp oci://ghcr.io/dinesh-man/charts/bgp --version 0.1.0 \
+  --namespace bgp --create-namespace -f your-values.yaml
+```
+
 ## Checks
 
 `make chart-check` (CI job `deploy`) runs, without a cluster:

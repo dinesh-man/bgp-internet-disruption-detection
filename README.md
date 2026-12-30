@@ -351,7 +351,7 @@ The platform deploys to Kubernetes with one Helm chart for every environment. On
 
 To try it on your machine, enable Kubernetes (kubeadm) in Docker Desktop, stop Compose with `make down`, then run `make k8s-up`. The API, Keycloak and Mailpit keep the same addresses, and `make k8s-down` removes everything.
 
-The [deployment guide](deploy/helm/README.md) covers the chart, the start-up order, production Secrets and the checks CI runs.
+Releases are made with a button in GitHub Actions: only components whose code changed get a new image, and the images and the chart are published to GitHub Container Registry with the release version. The [deployment guide](deploy/helm/README.md) covers the chart, releases, the start-up order, production Secrets and the checks CI runs.
 
 [↑ Back to top](#bgp-internet-disruption-detection)
 

@@ -183,11 +183,15 @@ replay-clean: ## Stop the replay services and delete replay data (live data is n
 	$(COMPOSE) exec -T mongo mongosh --quiet -u root -p $${MONGO_ROOT_PASSWORD:-mongo-root-local-only} --authenticationDatabase admin \
 		--eval 'db.getSiblingDB("evidence_replay").incidents.deleteMany({})' >/dev/null
 
-image: ## Build an image, e.g. make image SERVICE=ingestor (SERVICE=migrate for the migrations)
+# Image names: $(IMAGE_REPO)<service>:$(VERSION). Releases use ghcr.io/dinesh-man/bgp-.
+IMAGE_REPO ?= bgp-disruption/
+REVISION   ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
+
+image: ## Build an image, e.g. make image SERVICE=ingestor (migrate for the migrations, keycloak for Keycloak)
 	@test -n "$(SERVICE)" || (echo "usage: make image SERVICE=<name>" && exit 1)
-	docker build -f deploy/Dockerfile --target runtime \
-		--build-arg SERVICE=$(SERVICE) --build-arg VERSION=$(VERSION) \
-		-t bgp-disruption/$(SERVICE):$(VERSION) .
+	docker build $(if $(filter keycloak,$(SERVICE)),deploy/keycloak,-f deploy/Dockerfile --target runtime --build-arg SERVICE=$(SERVICE) .) \
+		--build-arg VERSION=$(VERSION) --build-arg REVISION=$(REVISION) \
+		-t $(IMAGE_REPO)$(SERVICE):$(VERSION)
 
 # ---- Kubernetes on Docker Desktop (Settings > Kubernetes > Enable, kubeadm) ----
 # The production deployment, tried locally on demand: the chart deploy/helm/bgp with
