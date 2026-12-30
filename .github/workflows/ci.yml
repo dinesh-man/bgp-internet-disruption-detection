@@ -214,3 +214,6 @@ jobs:
 
       - name: Compose and the chart give every service the same environment
         run: make chart-drift COMPOSE_JSON=bin/compose.json
+
+      - name: Prometheus configuration, alert rules and Grafana dashboard
+        run: make observability-check

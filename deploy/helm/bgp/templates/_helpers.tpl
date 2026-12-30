@@ -141,3 +141,10 @@ livenessProbe:
   periodSeconds: 20
   failureThreshold: 3
 {{- end }}
+
+{{/* Standard scrape annotations: where Prometheus finds a Go service's metrics. */}}
+{{- define "bgp.scrapeAnnotations" -}}
+prometheus.io/scrape: "true"
+prometheus.io/port: "8080"
+prometheus.io/path: /metrics
+{{- end }}

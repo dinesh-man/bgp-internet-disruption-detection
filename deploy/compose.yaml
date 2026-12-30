@@ -494,6 +494,77 @@ services:
           cpus: "0.5"
           memory: 128M
 
+  # ---- Observability (local) ----------------------------------------------------
+  # Prometheus scrapes every service's /metrics and evaluates the alert rules;
+  # Grafana shows the platform dashboard. The rules and the dashboard are shared
+  # with the Helm chart (helm/bgp/files/observability), which hands them to a
+  # cluster's own monitoring in production.
+  # Prometheus: http://localhost:9090   Grafana: http://localhost:3000
+  prometheus:
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=1GB
+    restart: unless-stopped
+    user: "65534:65534"          # the image's non-root nobody user
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./helm/bgp/files/observability/alerts.yaml:/etc/prometheus/alerts.yaml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9090/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+
+  grafana:
+    image: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
+    restart: unless-stopped
+    user: "472:0"                # the image's non-root grafana user
+    read_only: true
+    tmpfs:
+      - /tmp:uid=472
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      prometheus:
+        condition: service_started
+    environment:
+      # Local only: anyone on this machine may view; the admin login (overridable
+      # in deploy/.env) is needed only to change settings.
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-grafana-admin-local-only}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/dashboard.json
+    volumes:
+      - ./observability/grafana:/etc/grafana/provisioning:ro
+      - ./helm/bgp/files/observability/dashboard.json:/etc/grafana/dashboards/dashboard.json:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 384M
+
   # ---- Historical replay (make replay EVENT=...): profile "replay" only ----
   # The same images as the live pipeline, a second time, on replay topics and the
   # bgp_replay / evidence_replay databases. REPLAY=true makes each service refuse to
@@ -642,3 +713,5 @@ volumes:
   detector-cache:
   routinator-cache:
   mongo-data:
+  prometheus-data:
+  grafana-data:

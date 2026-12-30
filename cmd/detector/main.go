@@ -97,6 +97,10 @@ func run() error {
 		return err
 	}
 	svc.SetControl(consumer)
+	lag, err := kafka.NewPositionLagMonitor(reg, cfg.KafkaBrokers, cfg.ConsumerGroup, cfg.InputTopic, svc.Positions, log)
+	if err != nil {
+		return err
+	}
 	sizesCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	sizesPartitions, err := producer.Partitions(sizesCtx, cfg.SizesTopic)
 	cancel()
@@ -125,6 +129,7 @@ func run() error {
 	// final checkpoint for each; the producer is closed only afterwards.
 	runErr := platform.Run(ctx, append(components,
 		health.Run,
+		lag.Run,
 		func(ctx context.Context) error { return consumer.Run(ctx, svc) },
 	)...)
 	if err := producer.Close(cfg.ShutdownTimeout); err != nil {

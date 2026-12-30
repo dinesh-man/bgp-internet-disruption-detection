@@ -245,7 +245,7 @@ REPLAY:  replay job ─► replay.raw ──► normalizer ──► replay.norm
 | Ordering | Defined per topic by its message key ([kafka-topics.md](kafka-topics.md)) |
 | Configuration | Environment variables, validated per component at startup |
 | Lifecycle | Every component handles SIGTERM: stop intake, drain in-flight work, commit offsets, close connections |
-| Observability | Structured logs (`slog`) and Prometheus metrics; *future work:* OpenTelemetry traces propagated through Kafka headers |
+| Observability | Structured logs (`slog`); Prometheus metrics from every service, including each consumer's own Kafka lag; one Grafana dashboard and alert rules (`deploy/helm/bgp/files/observability/`), run locally by Prometheus and Grafana in Compose and given to a cluster's monitoring by the chart (`monitoring.enabled`); *future work:* OpenTelemetry traces propagated through Kafka headers |
 | Deployment | Every program builds into its own image and deploys independently |
 | Data | Single writer per schema; no component writes another component's data |
 | Security | Containers run non-root with a read-only filesystem, no Linux capabilities and no privilege escalation; untrusted input is size-limited, minimally parsed and fuzz-tested; HTTP servers set timeouts; dependencies and images are scanned in CI — see [SECURITY.md](../SECURITY.md) |

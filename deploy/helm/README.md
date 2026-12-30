@@ -47,6 +47,17 @@ Every pod runs as non-root with a read-only root filesystem (Kafka's image excep
 
 **Network policies:** default deny, then only the connections the platform makes, generated from one table in [`networkpolicies.yaml`](bgp/templates/networkpolicies.yaml) so a receiver's ingress rule and its senders' egress rules always agree. Only the ingestor, detector, refdata and Routinator reach the internet. They need a network plugin that enforces policies (Calico, Cilium; the default on the major managed clusters): **Docker Desktop's Kubernetes does not enforce them**, so locally they are validated but not active.
 
+## Monitoring
+
+Every Go service's pod carries the standard scrape annotations (`prometheus.io/scrape`, port 8080, `/metrics`). With `monitoring.enabled: true`, for clusters running the Prometheus Operator (kube-prometheus-stack or a managed equivalent), the chart also creates:
+
+- a `PodMonitor` for the five services, labelling each series with `job` = component, as the local Prometheus does;
+- a `PrometheusRule` with the platform's alert rules;
+- a ConfigMap with the Grafana dashboard, labelled `grafana_dashboard: "1"` for Grafana's dashboard loader;
+- a network policy letting the monitoring namespace (`networkPolicies.monitoringNamespace`) scrape port 8080.
+
+Set `monitoring.labels` to the labels your Prometheus selects monitors and rules by (for kube-prometheus-stack, usually `release: <its release name>`). The rules and the dashboard are the same files the local Prometheus and Grafana use, in [`files/observability/`](bgp/files/observability/).
+
 ## Production Secrets
 
 With `secrets.create: false`, create these Secrets in the release's namespace:
@@ -80,9 +91,10 @@ helm install bgp oci://ghcr.io/dinesh-man/charts/bgp --version 0.1.0 \
 
 ## Checks
 
-`make chart-check` (CI job `deploy`) runs, without a cluster:
+`make chart-check` and `make observability-check` (CI job `deploy`) run, without a cluster:
 
 - `helm lint --strict` with each values file;
-- schema validation of the rendered manifests (kubeconform, KEDA's CRDs included);
+- schema validation of the rendered manifests, also rendered with `monitoring.enabled` (kubeconform, with KEDA's and the Prometheus Operator's CRDs);
 - policy rules (kube-linter): non-root, read-only root, limits, probes, no `latest` images;
+- `promtool` on the local Prometheus configuration and the alert rules, and a check that every dashboard panel uses the data-source variable, so the dashboard works with any Grafana;
 - **drift check** ([`cmd/driftcheck`](../../cmd/driftcheck/)): every service must get the same environment, names and values, from Compose and from the chart with local values; the only exception is the scripts certificate, created per machine by `make keycloak-key`.

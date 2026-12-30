@@ -78,6 +78,28 @@ spec:
         {{- end }}
 {{- end }}
 {{- end }}
+{{- if $v.monitoring.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ingress-monitoring
+  labels:
+    {{- include "bgp.labels" (dict "root" $ "name" "network") | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [ingestor, normalizer, detector, correlator, api]
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: {{ $v.networkPolicies.monitoringNamespace }} }
+      ports:
+        - { protocol: TCP, port: 8080 }
+{{- end }}
 {{- range $name, $ports := $public }}
 ---
 apiVersion: networking.k8s.io/v1
