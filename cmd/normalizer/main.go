@@ -67,6 +67,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	lag, err := kafka.NewLagMonitor(reg, cfg.KafkaBrokers, cfg.ConsumerGroup, cfg.InputTopic, log)
+	if err != nil {
+		return err
+	}
 	svc := normalizer.NewService(producer, refdata, cfg.DLQTopic, partitions, metrics, log)
 	health := platform.NewHealthServer(cfg.HTTPAddr, reg, map[string]platform.ReadinessCheck{
 		"kafka":   producer.Ping,
@@ -77,6 +81,7 @@ func run() error {
 	runErr := platform.Run(ctx,
 		refdata.Run,
 		health.Run,
+		lag.Run,
 		func(ctx context.Context) error {
 			// Events are only useful with reference data, so consumption starts after
 			// the first snapshot is loaded.

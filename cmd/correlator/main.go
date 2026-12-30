@@ -84,6 +84,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	lag, err := kafka.NewLagMonitor(reg, cfg.KafkaBrokers, cfg.ConsumerGroup, cfg.AnomalyTopic, log)
+	if err != nil {
+		return err
+	}
 	ready := func(context.Context) error {
 		select {
 		case <-networks.Loaded():
@@ -105,6 +109,7 @@ func run() error {
 	return platform.Run(ctx,
 		networks.Run,
 		health.Run,
+		lag.Run,
 		func(ctx context.Context) error {
 			return sizesReader.Run(ctx, func(m kafka.Message) {
 				sizes.Apply(m)

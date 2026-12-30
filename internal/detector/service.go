@@ -145,6 +145,23 @@ func (s *Service) Revoked(parent context.Context, parts []int32, lost bool) {
 	s.log.Info("partitions revoked", "partitions", parts, "lost", lost)
 }
 
+// Positions returns, for each partition this instance owns and has loaded, the
+// next offset of the input topic it will apply. The detector keeps its positions
+// in its checkpoints, not in Kafka, so its lag is measured from these.
+func (s *Service) Positions() map[int32]int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	positions := make(map[int32]int64, len(s.owned))
+	for p, o := range s.owned {
+		o.mu.Lock()
+		if o.state != nil {
+			positions[p] = o.state.offset
+		}
+		o.mu.Unlock()
+	}
+	return positions
+}
+
 // Ready reports whether partitions have been assigned and every owned partition
 // has its state loaded.
 func (s *Service) Ready(context.Context) error {
@@ -263,6 +280,9 @@ func (s *Service) load(ctx context.Context, parts []int32) error {
 			st.covering = covering
 		}
 		s.metrics.Checkpoints.WithLabelValues("checkpoint").Add(float64(len(ready)))
+		if len(ready) > 0 {
+			s.metrics.SnapshotTime.Set(float64(snap.Unix()))
+		}
 		// Republish sizes: the compacted topic may have been recreated, and it is
 		// cheap (one record per network and partition, compacted to the latest).
 		s.publishNetworkSizes(ctx, ready)

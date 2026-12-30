@@ -14,7 +14,7 @@ New to BGP? **[docs/concepts.md](docs/concepts.md)** explains it with the exampl
 
 [![ci](https://github.com/dinesh-man/bgp-internet-disruption-detection/actions/workflows/ci.yml/badge.svg)](https://github.com/dinesh-man/bgp-internet-disruption-detection/actions/workflows/ci.yml)
 
-**Technology Stack:** Go · Apache Kafka · PostgreSQL · MongoDB · Protocol Buffers · OpenAPI · Keycloak · Docker · Kubernetes · Helm · Prometheus · GitHub Actions
+**Technology Stack:** Go · Apache Kafka · PostgreSQL · MongoDB · Protocol Buffers · OpenAPI · Keycloak · Docker · Kubernetes · Helm · Prometheus · Grafana · GitHub Actions
 
 <details>
 <summary>Explore how the platform uses each technology</summary>
@@ -28,7 +28,7 @@ New to BGP? **[docs/concepts.md](docs/concepts.md)** explains it with the exampl
 | Identity and access | Keycloak, OAuth 2.0, OpenID Connect, WebAuthn, JWT | Authenticate people with passkeys and scripts with signed assertions, then enforce permissions per endpoint |
 | Containerisation | Docker, Docker Compose, Distroless | Run the full stack locally and package services in minimal container images |
 | Orchestration | Kubernetes, Helm, KEDA | Deploy every environment from one chart, scale consumers on Kafka lag and enforce pod security and network policies |
-| Observability | Prometheus metrics, structured logging | Track throughput and processing latency, and diagnose service failures |
+| Observability | Prometheus, Grafana, structured logging | Track throughput, Kafka consumer lag and latency, alert on failures and diagnose them |
 | CI and security | GitHub Actions, Trivy, govulncheck, golangci-lint | Run tests, lint Go code and scan dependencies and container images for vulnerabilities |
 | Testing | Go testing, race detector, fuzz tests, integration tests | Detect data races, exercise parsers with unexpected input and verify behaviour against real databases |
 | Networking | BGP, RPKI, MRT, RIPE RIS | Analyse live routing changes, validate route origins and replay historical incidents |
@@ -338,6 +338,8 @@ make help                   # List available commands
 | API and Swagger UI | <http://localhost:8000/docs> |
 | Keycloak (realm `bgp`) | <http://localhost:8180> |
 | Mailpit, which catches the e-mail Keycloak sends | <http://localhost:8025> |
+| Grafana dashboard | <http://localhost:3000> |
+| Prometheus and alert rules | <http://localhost:9090> |
 | Metrics and readiness | ports 8081 to 8085 (`/metrics`, `/readyz`), one per service |
 | PostgreSQL and MongoDB | `localhost:5433` (database `bgp`) and `localhost:27018` (database `evidence`) |
 
@@ -377,6 +379,10 @@ This project focuses on routing-level reconstruction, evidence provenance and re
 Unit tests isolate business rules. Integration tests exercise PostgreSQL and MongoDB with the same restricted permissions the services use, and CI runs them on every commit alongside a per-package coverage report. On every commit, regression tests compare detector and correlator output against recorded excerpts from the YouTube and Egypt replays.
 
 Fuzz tests exercise parsers that handle untrusted routing data. CI runs the Go race detector and `golangci-lint`, then checks that generated Protobuf and OpenAPI code matches the committed files. Run the core Go checks locally with `make dev-check`.
+
+### Observability
+
+Every service exposes Prometheus metrics, and each Kafka consumer reports its own lag. Locally, Prometheus collects them and Grafana opens on a platform dashboard with one row per stage: health, ingestion from RIS Live, Kafka throughput and lag, normalizer, detector, correlator and API. Alert rules flag a service that is down, a lost RIS Live connection, stalled ingestion, growing lag, dead-letter records, API errors and stale RPKI data. In Kubernetes, the chart hands the same dashboard and rules to the cluster's own monitoring.
 
 ### Security
 

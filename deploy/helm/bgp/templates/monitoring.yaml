@@ -1,0 +1,60 @@
+{{- /*
+Hooks for a cluster's own monitoring (monitoring.enabled; needs the Prometheus
+Operator, as in kube-prometheus-stack or managed equivalents): where the metrics
+are, the platform's alert rules, and its Grafana dashboard. The rules and the
+dashboard are the same files the local Prometheus and Grafana use.
+*/ -}}
+{{- if .Values.monitoring.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: bgp
+  labels:
+    {{- include "bgp.labels" (dict "root" . "name" "monitoring") | nindent 4 }}
+    {{- with .Values.monitoring.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [ingestor, normalizer, detector, correlator, api]
+      - key: app.kubernetes.io/instance
+        operator: In
+        values: [{{ .Release.Name }}]
+  podMetricsEndpoints:
+    - port: health
+      path: /metrics
+      interval: {{ .Values.monitoring.interval }}
+      relabelings:
+        # job = component name, as in the local Prometheus, so the dashboard and
+        # alert rules work unchanged.
+        - sourceLabels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+          targetLabel: job
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: bgp
+  labels:
+    {{- include "bgp.labels" (dict "root" . "name" "monitoring") | nindent 4 }}
+    {{- with .Values.monitoring.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  {{- .Files.Get "files/observability/alerts.yaml" | fromYaml | toYaml | nindent 2 }}
+---
+# Picked up by Grafana's dashboard loader (the grafana_dashboard label is the
+# default of kube-prometheus-stack's sidecar).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bgp-dashboard
+  labels:
+    {{- include "bgp.labels" (dict "root" . "name" "monitoring") | nindent 4 }}
+    grafana_dashboard: "1"
+data:
+  bgp-overview.json: |
+    {{- .Files.Get "files/observability/dashboard.json" | nindent 4 }}
+{{- end }}

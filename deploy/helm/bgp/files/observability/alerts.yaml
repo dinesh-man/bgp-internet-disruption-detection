@@ -1,0 +1,89 @@
+# Alert rules for the platform, in Prometheus rule-file format. Loaded by the local
+# Prometheus (Compose) and, in Kubernetes, published as a PrometheusRule
+# (monitoring.enabled). Each rule says what is wrong and where to look first.
+groups:
+  - name: bgp-platform
+    rules:
+      - alert: ServiceDown
+        expr: up{job=~"ingestor|normalizer|detector|correlator|api"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} is down"
+          description: "Prometheus cannot reach {{ $labels.job }}'s /metrics for 2 minutes. Check its logs and restarts."
+
+      - alert: RISLiveDisconnected
+        expr: max(ingestor_connected) == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The ingestor is not connected to RIS Live"
+          description: "No live routing data is arriving. The ingestor reconnects by itself; check its logs and RIPE's RIS Live status."
+
+      - alert: IngestionStalled
+        expr: time() - max(ingestor_last_message_timestamp_seconds) > 120
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No BGP message received for {{ $value | humanizeDuration }}"
+          description: "The ingestor is connected but receiving nothing. Check the ingestor's logs."
+
+      - alert: ConsumerLagHigh
+        expr: |
+          sum by (group, topic) (max by (group, topic, partition) (kafka_consumer_lag)) > 100000
+          and sum by (group, topic) (max by (group, topic, partition) (delta(kafka_consumer_lag[10m]))) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.group }} is {{ $value | humanize }} records behind on {{ $labels.topic }} and falling further behind"
+          description: "The stage cannot keep up. Check its CPU and memory, errors in its logs, and the next stage's database."
+
+      - alert: ConsumerLagUnreadable
+        expr: increase(kafka_consumer_lag_errors_total[10m]) >= 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.group }} cannot read its consumer lag"
+          description: "Kafka is unreachable or refusing offset requests for {{ $labels.group }}."
+
+      - alert: DeadLetterRecords
+        expr: sum(increase(normalizer_messages_total{result="dlq"}[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanize }} raw messages sent to routing.dlq in 15 minutes"
+          description: "The normalizer could not parse some RIS messages. Inspect routing.dlq; the error is in each record's headers."
+
+      - alert: APIServerErrors
+        expr: |
+          sum(rate(api_requests_total{code=~"5.."}[5m])) / sum(rate(api_requests_total[5m])) > 0.05
+          and sum(rate(api_requests_total[5m])) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of API requests fail with 5xx"
+          description: "Check the API's logs and its PostgreSQL and MongoDB connections."
+
+      - alert: DetectorPartitionsNotExact
+        expr: sum(detector_partitions{state!="exact"}) > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} detector partitions have been loading or warming up for 30 minutes"
+          description: "Expected for a while after a first start (snapshot download). Otherwise check the detector's logs."
+
+      - alert: RPKIDataStale
+        expr: time() - max(detector_rpki_data_timestamp_seconds > 0) > 3600
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "RPKI data is {{ $value | humanizeDuration }} old"
+          description: "Routinator normally refreshes every 10 minutes. Check Routinator; until it recovers, origins are judged on old data."

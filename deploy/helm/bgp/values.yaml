@@ -168,6 +168,17 @@ autoscaling:
     max: 6
     cpu: 70
 
+# ---- Monitoring ----------------------------------------------------------------
+# Every Go service's pod carries scrape annotations. With enabled, the chart also
+# gives a cluster's Prometheus Operator a PodMonitor, the alert rules
+# (PrometheusRule) and the Grafana dashboard (ConfigMap).
+monitoring:
+  enabled: false
+  interval: 15s
+  # Labels the cluster's Prometheus selects monitors and rules by, e.g.
+  # release: kube-prometheus-stack
+  labels: {}
+
 # ---- Network policies ----------------------------------------------------------
 networkPolicies:
   enabled: true
@@ -176,3 +187,6 @@ networkPolicies:
   externalCIDRs: ["0.0.0.0/0"]
   # Namespace of the KEDA operator, which reads consumer lag from Kafka.
   kedaNamespace: keda
+  # Namespace of the cluster's Prometheus, allowed to scrape metrics when
+  # monitoring.enabled.
+  monitoringNamespace: monitoring

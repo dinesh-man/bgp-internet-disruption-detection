@@ -24,6 +24,8 @@ spec:
     metadata:
       labels:
         {{- include "bgp.labels" $c | nindent 8 }}
+      annotations:
+        {{- include "bgp.scrapeAnnotations" . | nindent 8 }}
     spec:
       {{- include "bgp.podSecurity" (dict) | nindent 6 }}
       initContainers:
@@ -61,6 +63,8 @@ spec:
     metadata:
       labels:
         {{- include "bgp.labels" $c | nindent 8 }}
+      annotations:
+        {{- include "bgp.scrapeAnnotations" . | nindent 8 }}
     spec:
       {{- include "bgp.podSecurity" (dict) | nindent 6 }}
       initContainers:
@@ -119,6 +123,8 @@ spec:
     metadata:
       labels:
         {{- include "bgp.labels" $c | nindent 8 }}
+      annotations:
+        {{- include "bgp.scrapeAnnotations" . | nindent 8 }}
     spec:
       terminationGracePeriodSeconds: {{ .Values.detector.terminationGracePeriodSeconds }}
       {{- include "bgp.podSecurity" (dict) | nindent 6 }}
@@ -172,6 +178,8 @@ spec:
     metadata:
       labels:
         {{- include "bgp.labels" $c | nindent 8 }}
+      annotations:
+        {{- include "bgp.scrapeAnnotations" . | nindent 8 }}
     spec:
       {{- include "bgp.podSecurity" (dict) | nindent 6 }}
       initContainers:

@@ -5,7 +5,7 @@ VERSION  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
 .DEFAULT_GOAL := help
 .PHONY: help build test test-race test-integration test-integration-db coverage-report vet fmt fmt-check lint vuln tidy check generate proto-lint api-generate api-lint api-swagger-ui keycloak-key token passkey-invite \
 	up down logs migrate migrate-status refdata replay replay-clean image dev-up dev-shell dev-down \
-	chart-lint chart-drift chart-check k8s-check k8s-up k8s-status k8s-logs k8s-down
+	chart-lint chart-drift chart-check observability-check k8s-check k8s-up k8s-status k8s-logs k8s-down
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z0-9_%-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "} {printf "  %-18s %s\n", $$1, $$2}'
@@ -62,8 +62,9 @@ chart-lint: ## Lint the Helm chart, render it with each values file, validate sc
 	mkdir -p bin
 	helm template bgp $(CHART) --namespace bgp -f $(CHART)/values-local.yaml --set secrets.keycloak.scriptsCert=ci > bin/chart-local.yaml
 	helm template bgp $(CHART) --namespace bgp > bin/chart-production.yaml
-	$(KUBECONFORM) bin/chart-local.yaml bin/chart-production.yaml
-	$(KUBE_LINTER) lint bin/chart-local.yaml bin/chart-production.yaml
+	helm template bgp $(CHART) --namespace bgp --set monitoring.enabled=true > bin/chart-monitoring.yaml
+	$(KUBECONFORM) bin/chart-local.yaml bin/chart-production.yaml bin/chart-monitoring.yaml
+	$(KUBE_LINTER) lint bin/chart-local.yaml bin/chart-production.yaml bin/chart-monitoring.yaml
 
 chart-drift: ## Compare each service's environment in Compose and the chart (needs COMPOSE_JSON and chart-lint's output)
 	@test -f "$(COMPOSE_JSON)" || { echo "usage: make chart-drift COMPOSE_JSON=<docker compose config --format json output>"; exit 1; }
@@ -129,8 +130,8 @@ NAME   ?= researcher
 DEVTOOL = $(COMPOSE) run --rm --no-deps -e KEYCLOAK_URL=http://keycloak:8080 \
 	-e OIDC_TOKEN_URL=http://keycloak:8080/realms/bgp/protocol/openid-connect/token dev go run ./cmd/devtoken
 
-up: $(KEYCLOAK_KEY) ## Build and start the local stack (Kafka, PostgreSQL, MongoDB, Keycloak, migrations, Routinator, services)
-	$(COMPOSE) up -d --build kafka kafka-init postgres db-logins migrate mongo mongo-init routinator mailpit keycloak $(SERVICES)
+up: $(KEYCLOAK_KEY) ## Build and start the local stack (Kafka, PostgreSQL, MongoDB, Keycloak, migrations, Routinator, Prometheus, Grafana, services)
+	$(COMPOSE) up -d --build kafka kafka-init postgres db-logins migrate mongo mongo-init routinator mailpit keycloak prometheus grafana $(SERVICES)
 
 $(KEYCLOAK_KEY):
 	$(COMPOSE) run --rm --no-deps dev go run ./cmd/devtoken keygen
@@ -206,6 +207,20 @@ KEDA_VERSION  := 2.21.2
 K8S_RUN = $(COMPOSE) run --rm --no-deps -e KUBECACHEDIR=/tmp/kube-cache -v $(HOME)/.kube:/root/.kube:ro dev
 KUBECTL = $(K8S_RUN) kubectl --context $(K8S_CONTEXT) --server $(K8S_SERVER)
 HELM    = $(K8S_RUN) helm --kube-context $(K8S_CONTEXT) --kube-apiserver $(K8S_SERVER)
+
+# Observability files, checked with the same Prometheus image the stack runs.
+PROMETHEUS_IMAGE := prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+OBSERVABILITY    := deploy/helm/bgp/files/observability
+
+observability-check: ## Check the Prometheus configuration, the alert rules and the Grafana dashboard (host; needs docker and python3)
+	docker run --rm --entrypoint promtool \
+		-v $(CURDIR)/deploy/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro \
+		-v $(CURDIR)/$(OBSERVABILITY)/alerts.yaml:/etc/prometheus/alerts.yaml:ro \
+		$(PROMETHEUS_IMAGE) check config /etc/prometheus/prometheus.yml
+	@python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); \
+		bad=[p["title"] for p in d["panels"] for t in p.get("targets",[]) if t.get("datasource",{}).get("uid")!="$${datasource}"]; \
+		sys.exit("dashboard panels not using the data-source variable: %s" % bad) if bad else print("dashboard: %d panels, all on the data-source variable" % sum(p["type"]!="row" for p in d["panels"]))' \
+		$(OBSERVABILITY)/dashboard.json
 
 chart-check: ## Run every chart check in the dev container, as CI does (static; no cluster needed)
 	mkdir -p bin

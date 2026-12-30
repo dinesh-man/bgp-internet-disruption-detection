@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -231,8 +232,10 @@ func TestServiceDetectsLossAndResumesFromCheckpoint(t *testing.T) {
 		snapTime.UnixMilli(): {0: 100}, kafka.OffsetEarliest: {0: 0},
 	}}
 	prod, store := &fakeProducer{}, &memStore{data: map[int32][]byte{}}
+	var metrics *Metrics
 	newSvc := func() *Service {
-		svc := NewService(cfg, 1, prod, store, staticSnapshots{files}, NewMetrics(prometheus.NewRegistry()), slog.New(slog.NewTextHandler(io.Discard, nil)))
+		metrics = NewMetrics(prometheus.NewRegistry())
+		svc := NewService(cfg, 1, prod, store, staticSnapshots{files}, metrics, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		svc.SetControl(control)
 		return svc
 	}
@@ -285,6 +288,12 @@ func TestServiceDetectsLossAndResumesFromCheckpoint(t *testing.T) {
 	}
 	if control.resumed[0] != 119 {
 		t.Fatalf("resumed at %d, want 119 (after the last applied event)", control.resumed[0])
+	}
+	if got := svc2.Positions(); len(got) != 1 || got[0] != 119 {
+		t.Fatalf("Positions() = %v, want partition 0 at 119", got)
+	}
+	if got := testutil.ToFloat64(metrics.SnapshotTime); got != float64(snapTime.Unix()) {
+		t.Fatalf("snapshot time after restoring a checkpoint = %v, want the checkpoint's snapshot %d", got, snapTime.Unix())
 	}
 	// The open anomaly survived: recovery produces ENDED with the same ID.
 	var rec []kafka.Message

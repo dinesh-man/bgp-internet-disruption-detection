@@ -1,0 +1,11 @@
+# Loads the platform dashboard (deploy/helm/bgp/files/observability/dashboard.json)
+# at start-up; edits are made in the file, not in the UI.
+apiVersion: 1
+providers:
+  - name: bgp
+    folder: BGP
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards
